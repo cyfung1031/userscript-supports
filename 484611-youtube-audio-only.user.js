@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube: Audio Only
-// @version             2.3.15
+// @version             2.3.16
 // @description         No Video Streaming
 // @namespace           UserScript
 // @author              CY Fung
@@ -115,6 +115,7 @@
     winAddEventListener('beforeunload', kEventListener, false);
 
     const pageInjectionCode = function () {
+        'use strict';
 
         let debugFlg001 = false;
         // let debugFlg002 = false;
@@ -128,6 +129,9 @@
 
         /** @type {globalThis.PromiseConstructor} */
         const Promise = (async () => { })().constructor; // YouTube hacks Promise in WaterFox Classic and "Promise.resolve(0)" nevers resolve.
+        const reflectApply = Reflect.apply;
+
+        const winAddEventListener = window.addEventListener.bind(window);
 
         const PromiseExternal = ((resolve_, reject_) => {
             const h = (resolve, reject) => { resolve_ = resolve; reject_ = reject };
