@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.15
+// @version     0.43.16
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -169,6 +169,8 @@
   
   const FIX_ROLLING_NUMBER_UPDATE = true;
 
+  const FIX_CHAT_FRAME_LEAKAGE = true; // the previous live chat pages were kept by window.top["havuokmhhs-*"]
+  const FIX_OBSERVED_COMPONENTS_LEAKAGE = true; // the previous engagement panels were kept by ytd-watch-flexy
 
   // ----------------------------- POPUP UNIQUE ID ISSUE -----------------------------
   // example. https://www.youtube.com/channel/UCgPev1KKSCMbnNRsvN83Hag/about
@@ -2332,14 +2334,10 @@
 
   if (XFlag) {
 
-    const cMap = new Set();
-    cMap.add = cMap.addOriginal || cMap.add;
-    const yMap = new Set();
-    yMap.add = yMap.addOriginal || yMap.add;
-
-
-    const ydMap = new Set();
-    ydMap.add = ydMap.addOriginal || ydMap.add;
+    // the classes for dom-if & dom-repeat are created per element and refer to that element
+    const cMap = new WeakSet();
+    const yMap = new WeakSet();
+    const ydMap = new WeakSet();
 
     window.yMap = yMap;
     window.cMap = cMap;
@@ -7254,7 +7252,18 @@
     // let pr77 = Promise.resolve();
     
 
+    // YouTube only removes the obsolete components from these Maps when a bound property is changed.
+    const releaseObsoleteComponents = (componentsMaps) => {
+      for (const containerId in componentsMaps) {
+        const components = componentsMaps[containerId];
+        for (const component of components.keys()) {
+          if (!component.parentNode) components.delete(component);
+        }
+      }
+    };
+
     const flushRenderStamperComponentBindings_ = function () {
+      if (FIX_OBSERVED_COMPONENTS_LEAKAGE) releaseObsoleteComponents(this.componentsWithPropertyObservers_); // before the new components are added
       if (!this.__qsd477__ || !this.deferredBindingTasks_) return this.flushRenderStamperComponentBindings7409_();
 
       if (this.deferredBindingTasks_.length >= 0) {
@@ -8245,6 +8254,20 @@
   try {
     isMainWindow = window.document === window.top.document
   } catch (e) { }
+
+  if (FIX_CHAT_FRAME_LEAKAGE && !isMainWindow) {
+    // BotGuard stores one object per page as window.top["havuokmhhs-<EVENT_ID>"] and never deletes it.
+    // The object made by the chat frame retains the entire chat page after the frame is removed or navigated.
+    window.addEventListener('pagehide', (evt) => {
+      if (evt.persisted) return;
+      try {
+        const top = window.top;
+        for (const key of Object.keys(top)) {
+          if (key.startsWith('havuokmhhs-') && top[key] instanceof Object) delete top[key]; // `Object` of this frame; not the one made by the main page
+        }
+      } catch (e) { }
+    });
+  }
 
   let NO_PRELOAD_GENERATE_204_BYPASS = NO_PRELOAD_GENERATE_204 ? false : true;
   let headLinkCollection = null;
