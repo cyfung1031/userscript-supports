@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Super Fast Chat
-// @version             0.102.38
+// @version             0.102.39
 // @license             MIT
 // @name:ja             YouTube スーパーファーストチャット
 // @name:zh-TW          YouTube 超快聊天
@@ -1830,7 +1830,7 @@
     const componentTag = typeof component === 'string'  ? component : typeof (component||0).component === 'string' ? (component||0).component  : '';
     if(componentTag){
 
-      if(REUSE_TICKER && data.id && data.fullDurationSec){
+      if(REUSE_TICKER && data && data.id && data.fullDurationSec){
         // bool (param c) is true by default; just force it to reuse no matter true or false
 
         if (!bool) {
@@ -6260,13 +6260,8 @@
           window.getComputedStyle = function (a, ...args) {
             a = thisConversionFn(a);
             if (a) {
-              if (typeof this.getComputedStyle533 === "function") {
-                return this.getComputedStyle533(a, ...args);
-              } else if (typeof window.getComputedStyle533 === "function") {
-                return window.getComputedStyle533(a, ...args);
-              } else {
-                return getComputedStyle533(a, ...args);
-              }
+              // `this` is undefined for the call of getComputedStyle(...) without window.
+              return reflectApply(getComputedStyle533, window, [a, ...args]);
             }
             return null;
           }
@@ -8717,7 +8712,7 @@
           if (FIX_THUMBNAIL_SIZE_ON_ITEM_ADDITION) console1.log("handleAddChatItemAction_ [ FIX_THUMBNAIL_SIZE_ON_ITEM_ADDITION ]", "OK");
         } else {
 
-          if (FIX_THUMBNAIL_SIZE_ON_ITEM_ADDITION) console1.log("handleAddChatItemAction_ [ FIX_THUMBNAIL_SIZE_ON_ITEM_ADDITION ]", "OK");
+          if (FIX_THUMBNAIL_SIZE_ON_ITEM_ADDITION) console1.log("handleAddChatItemAction_ [ FIX_THUMBNAIL_SIZE_ON_ITEM_ADDITION ]", "NG");
         }
 
 
@@ -8737,7 +8732,7 @@
           if (FIX_THUMBNAIL_SIZE_ON_ITEM_REPLACEMENT) console1.log("handleReplaceChatItemAction_ [ FIX_THUMBNAIL_SIZE_ON_ITEM_REPLACEMENT ]", "OK");
         } else {
 
-          if (FIX_THUMBNAIL_SIZE_ON_ITEM_REPLACEMENT) console1.log("handleReplaceChatItemAction_ [ FIX_THUMBNAIL_SIZE_ON_ITEM_REPLACEMENT ]", "OK");
+          if (FIX_THUMBNAIL_SIZE_ON_ITEM_REPLACEMENT) console1.log("handleReplaceChatItemAction_ [ FIX_THUMBNAIL_SIZE_ON_ITEM_REPLACEMENT ]", "NG");
         }
 
         console1.log("[End]");
@@ -9642,7 +9637,7 @@
             typeof cProto.updateTimeout === 'function' && !cProto.updateTimeout49 && cProto.updateTimeout.length === 1 &&
             typeof cProto.isAnimationPausedChanged === 'function' && !cProto.isAnimationPausedChanged49 && cProto.isAnimationPausedChanged.length === 2 &&
             typeof cProto.setContainerWidth === 'function' && cProto.setContainerWidth.length === 0 &&
-            typeof cProto.requestRemoval === 'function' && !cProto.requestRemoval49 && cProto.requestRemoval.length === 0
+            typeof cProto.requestRemoval === 'function' && !cProto.requestRemoval49 && cProto.requestRemoval.length === 0 &&
             CSS.supports("left","clamp(-100%, calc( -100% * ( var(--ticker-current-time) - var(--ticker-start-time) ) / var(--ticker-duration-time) ), 0%)");
 
 
@@ -11831,8 +11826,11 @@
               EU = r;
               return r;
             };
-            r = this.createTooltipIfRequired14_();
-            document.createElement = w;
+            try {
+              r = this.createTooltipIfRequired14_();
+            } finally {
+              document.createElement = w;
+            }
             if (EU instanceof HTMLElement_ && EU.is) {
               tooltipUIWM.set(this, EU);
               EU.setAttribute('__nogc__', ''); // avoid gc process script
@@ -11915,7 +11913,7 @@
 
           // 2025.01.10 fix
           const CS = EU;
-          if (!CS._showing && CS.__shady_parentNode && CS.__shady_parentNode !== CS.parentNode) {
+          if (CS && !CS._showing && CS.__shady_parentNode && CS.__shady_parentNode !== CS.parentNode) {
             if (CS.__shady_parentNode) {
               try {
                 CS.__shady_parentNode.__shady_removeChild(CS);
@@ -12710,7 +12708,7 @@
               if (doDeepCopy) a = deepCopy(a);
               wm37.set(endpoint, a);
             } else {
-              wm37.remove(endpoint);
+              wm37.delete(endpoint);
             }
           },
           __getCachedEndpointData__: function (endpoint) {
