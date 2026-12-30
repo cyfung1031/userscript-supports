@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                YouTube Boost Chat
 // @namespace           UserScripts
-// @version             0.3.38
+// @version             0.3.39
 // @license             MIT
 // @match               https://*.youtube.com/live_chat*
 // @author              CY Fung
@@ -1880,6 +1880,49 @@ SOFTWARE.
       .bst-gift-message[is-deleted] .bst-name-field,
       .bst-gift-message[is-deleted] .bst-message-profile-holder {
         display: none;
+      }
+
+      /* moderators: same as the original chat */
+
+      .bst-liveChatTextMessageRenderer[is-deleted],
+      bst-live-chat-elementholder:has(> yt-live-chat-moderation-message-renderer) {
+        display: var(--yt-live-chat-item-mod-activity-display, block);
+      }
+
+      .bst-liveChatTextMessageRenderer[is-deleted="has-original"]::before {
+        content: '';
+        position: absolute;
+        left: -14px;
+        top: 0;
+        bottom: 0;
+        width: 4px;
+        border-radius: 2px;
+        background: var(--yt-live-chat-deleted-message-bar-color);
+      }
+
+      yt-live-chat-moderation-message-renderer.bst-live-chat-element[class] {
+        padding-left: 20px;
+      }
+
+      .bst-inline-actions {
+        position: absolute;
+        inset: -0.36rem -0.86rem;
+        z-index: 2;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border-radius: var(--border-radius-medium);
+        background-color: rgba(0, 0, 0, 0.6);
+        pointer-events: none;
+      }
+
+      .bst-inline-actions > yt-button-renderer {
+        pointer-events: auto;
+      }
+
+      .bst-message-entry:hover > .bst-inline-actions {
+        display: var(--yt-live-chat-inline-action-button-container-display, none);
       }
 
     `
@@ -4442,7 +4485,7 @@ SOFTWARE.
           return rendererFlag();
         }
         case "isDeleted": {
-          return data.deletedStateMessage ? '' : null;
+          return data.deletedStateMessage ? (data.showOriginalContentMessage ? 'has-original' : '') : null;
         }
         case "isVerified": {
           return isAuthorVerified(data.authorBadges) ? '' : null;
@@ -5425,7 +5468,7 @@ SOFTWARE.
               menuMenuCache.delete(messageUid); // menu action will change menu items
             } else if (menuRenderObj.messageUid !== messageUid && testElement && testElement === messageEntry0) {
 
-              const shouldShowMenuAction = isCtrl(evt) || isAlt(evt);
+              const shouldShowMenuAction = (isCtrl(evt) || isAlt(evt)) && !target.closest('.bst-inline-actions');
 
               if (shouldShowMenuAction) {
                 if (entryHolding() !== messageUid) entryHoldingChange(messageUid ? messageUid : '');
@@ -5684,6 +5727,39 @@ SOFTWARE.
 
 
       });
+
+      // YouTube requests closing the menu after a menu item is selected.
+      messageList.addEventListener('yt-action', function (evt) {
+        if (evt.detail?.actionName === 'yt-close-popup-action' && menuRenderObj.messageUid && evt.target.closest('.bst-message-menu-container')) {
+          Object.assign(W(menuRenderObj), {
+            menuListXp: '',
+            messageUid: '',
+            loading: false,
+          });
+          entryHoldingChange('');
+        }
+      });
+
+      // Moderators only: YouTube shows these buttons on the hovered message while Alt is held.
+      let inlineActions = null;
+      messageList.addEventListener('mouseover', function (evt) {
+        const messageEntry = evt.target.closest('.bst-message-entry');
+        if (!messageEntry || inlineActions?.parentNode === messageEntry) return;
+        const buttons = getBstController(messageEntry)?.bstDataRaw?.inlineActionButtons;
+        if (!buttons?.length) return;
+        inlineActions?.remove();
+        inlineActions = document.createElement('div');
+        inlineActions.className = 'bst-inline-actions';
+        for (const button of buttons) {
+          if (!button.buttonRenderer) continue;
+          const buttonElm = document.createElement('yt-button-renderer');
+          const buttonCnt = insp(buttonElm);
+          buttonCnt.overrides = { size: 'XS', type: 'filled', style: 'overlay', iconPosition: 'icon-only' };
+          buttonCnt.data = button.buttonRenderer;
+          inlineActions.appendChild(buttonElm);
+        }
+        messageEntry.appendChild(inlineActions);
+      }, { passive: true });
 
       {
         const attributeFn = () => {
@@ -6568,13 +6644,14 @@ f.handleRemoveChatItemAction_ = function(a) {
 
 
           const cnt = insp(wliveChatTextMessageRenderer);
+          const bstDataRaw = getBstController(messageEntry).bstDataRaw;
           patchConfigExprFlags({
             "live_chat_web_debounce_context_menu_requests": false
           }, () => {
 
             reflectApply(cnt.showContextMenu, {
               data: {
-                contextMenuEndpoint: getBstController(messageEntry).bstDataRaw.contextMenuEndpoint
+                contextMenuEndpoint: bstDataRaw.contextMenuEndpoint || bstDataRaw.header?.liveChatSponsorshipsHeaderRenderer?.contextMenuEndpoint
               },
               isAttached: true,
               is: cnt.is,
