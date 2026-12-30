@@ -2287,6 +2287,7 @@
   const allBackgroundOverLays = document.getElementsByTagName('ticker-bg-overlay');
   // const rgFlag = {};
   const resistanceUpdateFn = (b) => {
+    // resistanceUpdateBusy is kept true when there is no ticker, so the updater stays idle until a new ticker resets it
     if (!resistanceUpdateDebugMode && allBackgroundOverLays.length === 0) return;
     resistanceUpdateBusy = false;
     const t = Date.now();
@@ -2429,7 +2430,7 @@
 
   /**
    * Explain why a prototype cannot be hooked: missing members (with similarly named candidates) and unexpected parameter counts.
-   * Call it only when a hook is skipped.
+   * Call it only when a hook is skipped. Each member is reported once.
    * @param {string} tag
    * @param {Object} cProto
    * @param {Object<string, number[]>} members member name -> accepted Function.length values
@@ -2442,6 +2443,9 @@
     };
     let names = null;
     for (const [name, lengths] of Object.entries(members)) {
+      const key = `${tag}.${name}`;
+      if (reportedSignatures.has(key)) continue;
+      reportedSignatures.add(key);
       const f = cProto[name];
       if (typeof f === 'function') {
         if (!lengths.includes(f.length)) console.warn(`[yt-chat-signature] ${tag}.${name}: params = ${f.length}; expected = ${lengths.join(' or ')}; signature = ${fnIntegrity(f)}\n`, f);
@@ -2465,6 +2469,10 @@
   /**
    * Signature = `${params}.${symbols}.${words}`
    * Line wraps inserted by YouTube's compiler and the name in method shorthand (`foo_(a){}` vs `function(a){}`) are not counted.
+   *
+   * Signatures were last checked on 2026.12.30 against
+   * https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.live_chat_base.en_US.jJWrFIIlVUQ.2021.O/am=AAAAAAAAAEAABgAg/d=0/br=1/rs=AGKMywHRRMcfrSy3BEVfZOBM8aND_RE1og
+   * `am` and `rs` differ between users. The variant with am=AAAAAAAAAAAAAiAh has the same code; only toggles and color constants differ.
    * @param {Function} f
    * @param {string} [d] expected signature(s), separated by `|`
    */
@@ -9630,6 +9638,7 @@
             } else {
 
               console1.log(`USE_ADVANCED_TICKING[#${tagI}]::slideDown - NG`)
+              reportHookMismatch(tag, cProto, { slideDown: [0] });
             }
 
 
@@ -9693,6 +9702,7 @@
             } else {
 
               console1.log(`USE_ADVANCED_TICKING[#${tagI}]::collapse - NG`)
+              reportHookMismatch(tag, cProto, { collapse: [0] });
             }
 
 
@@ -9818,6 +9828,7 @@
             } else {
 
               console1.log(`USE_ADVANCED_TICKING[#${tagI}]::requestRemoval - NG`)
+              reportHookMismatch(tag, cProto, { requestRemoval: [0] });
             }
 
 
@@ -9835,6 +9846,7 @@
             } else {
 
               console1.log(`USE_ADVANCED_TICKING[#${tagI}]::computeContainerStyle - NG`)
+              reportHookMismatch(tag, cProto, { computeContainerStyle: [2] });
             }
 
 
@@ -10036,6 +10048,7 @@
 
 
               console1.log(`USE_ADVANCED_TICKING[#${tagI}]::setContainerWidth - NG`)
+              reportHookMismatch(tag, cProto, { setContainerWidth: [0] });
             }
 
 
@@ -11565,6 +11578,8 @@
 
               try {
 
+                // 2026.12.30: YouTube may switch to other queues during a live stream. The one with `actionSlices` has no emitSmoothedMessages
+                // and already emits each group within about 750ms, so it is left as it is.
                 const smoothedQueue_ = this.smoothedQueue_ || this.smoothedQueue;
                 if (smoothedQueue_ && !smoothedQueue_.__fix018__) {
                   smoothedQueue_.__fix018__ = true;
@@ -11579,6 +11594,8 @@
               }
               return arr;
             };
+          } else if ((_flag0281_ & 0x40000) === 0x40000 && cProto && !cProto.preprocessActions92_) {
+            reportHookMismatch(tag, cProto, { preprocessActions: [1] });
           }
 
 
@@ -12786,6 +12803,7 @@
             console1.log("USE_VANILLA_DEREF - OK");
           } else {
             console1.log("USE_VANILLA_DEREF - NG");
+            if (USE_VANILLA_DEREF && !cProto.__deraf34) fnIntegrity(cProto.__deraf, '2.42.24');
           }
 
           if (FIX_DROPDOWN_DERAF && typeof cProto.__deraf === 'function' && cProto.__deraf.length === 2 && !cProto.__deraf66) {
@@ -13165,11 +13183,22 @@
 
         const wm = new WeakSet();
         const selector = '[shared-tooltip-text]:not([__a6cwm__])';
+        const markTooltips = (root) => {
+          for (const p of root.querySelectorAll(selector)) p.setAttribute('__a6cwm__', '');
+        };
+        // check the changed nodes only; scanning the whole document for every change is slow in a busy chat
         const mo1 = new MutationObserver((mutations) => {
-          const check = document.querySelector(selector);
-          if (check) {
-            for (const p of document.querySelectorAll(selector)) {
-              p.setAttribute('__a6cwm__', '');
+          for (const mutation of mutations) {
+            if (mutation.attributeName) {
+              const p = mutation.target;
+              if (p.isConnected && p.matches(selector)) p.setAttribute('__a6cwm__', '');
+            } else {
+              for (const p of mutation.addedNodes) {
+                // a detached node must stay unmarked; it is checked when it is added again
+                if (p.nodeType !== 1 || !p.isConnected) continue;
+                if (p.matches(selector)) p.setAttribute('__a6cwm__', '');
+                if (p.firstElementChild) markTooltips(p);
+              }
             }
           }
         });
@@ -13197,6 +13226,7 @@
           }
         });
         mo2.observe(document, { subtree: true, attributes: true, attributeFilter: ['__a6cwm__', 'shared-tooltip-text'], childList: false });
+        markTooltips(document); // elements added before mo1
 
 
         let done = 0;
