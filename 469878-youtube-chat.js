@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Super Fast Chat
-// @version             0.102.37
+// @version             0.102.38
 // @license             MIT
 // @name:ja             YouTube スーパーファーストチャット
 // @name:zh-TW          YouTube 超快聊天
@@ -2329,10 +2329,14 @@
   }
 
 
+  let collectYtMethods = null; // see checkYtEngine
+
   const getProto = (element) => {
     if (element) {
       const cnt = insp(element);
-      return cnt.constructor.prototype || null;
+      const cProto = cnt.constructor.prototype || null;
+      if (collectYtMethods !== null) collectYtMethods(element, cProto);
+      return cProto;
     }
     return null;
   }
@@ -2470,9 +2474,7 @@
    * Signature = `${params}.${symbols}.${words}`
    * Line wraps inserted by YouTube's compiler and the name in method shorthand (`foo_(a){}` vs `function(a){}`) are not counted.
    *
-   * Signatures were last checked on 2026.12.30 against
-   * https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.live_chat_base.en_US.jJWrFIIlVUQ.2021.O/am=AAAAAAAAAEAABgAg/d=0/br=1/rs=AGKMywHRRMcfrSy3BEVfZOBM8aND_RE1og
-   * `am` and `rs` differ between users. The variant with am=AAAAAAAAAAAAAiAh has the same code; only toggles and color constants differ.
+   * See YT_ENGINE_CHECKED for the YouTube engine which the signatures were last checked with.
    * @param {Function} f
    * @param {string} [d] expected signature(s), separated by `|`
    */
@@ -2537,6 +2539,206 @@
       return true;
     }
   }
+
+  // The YouTube engine which the signatures in this script were last checked with. Update it together with the signatures.
+  const YT_ENGINE_CHECKED = {
+    date: '2026.12.30',
+    // `am` and `rs` differ between users. The variant with am=AAAAAAAAAAAAAiAh has the same code; only toggles and color constants differ.
+    url: 'https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.live_chat_base.en_US.jJWrFIIlVUQ.2021.O/am=AAAAAAAAAEAABgAg/d=0/br=1/rs=AGKMywHRRMcfrSy3BEVfZOBM8aND_RE1og'
+  };
+
+  // [tags, { method: accepted signature(s) separated by `|`, or '' if the method only has to exist }]
+  // Only the methods without a signature check at the place where they are hooked.
+  const YT_ENGINE_METHODS = [
+    ['yt-live-chat-paid-message-renderer yt-live-chat-paid-sticker-renderer yt-live-chat-ticker-paid-message-item-renderer yt-live-chat-banner-header-renderer yt-live-chat-text-message-renderer yt-live-chat-viewer-engagement-message-renderer ytd-sponsorships-live-chat-header-renderer ytd-sponsorships-live-chat-gift-purchase-announcement-renderer ytd-sponsorships-live-chat-gift-redemption-announcement-renderer yt-live-chat-ticker-sponsor-item-renderer', {
+      showContextMenu: '1.51.25',
+      showContextMenu_: '1.21.10',
+    }],
+    ['yt-live-chat-ticker-paid-message-item-renderer yt-live-chat-ticker-paid-sticker-item-renderer yt-live-chat-ticker-sponsor-item-renderer', {
+      updateWidthOnDataChanged: '0.17.10',
+      updateTimeout: '1.76.45',
+      setContainerWidth: '0.87.43',
+      slideDown: '0.28.9',
+      collapse: '0.35.12',
+      requestRemoval: '0.50.34',
+      computeContainerStyle: '2.70.29',
+      deletedChanged: '0.91.51',
+      isAnimationPausedChanged: '2.56.30',
+    }],
+    ['tp-yt-iron-dropdown', {
+      position: '0.736.478',
+      _openedChanged: '0.30.15',
+      _applyFocus: '',
+      _renderOpened: '',
+      _renderClosed: '',
+      _prepareRenderOpened: '',
+    }],
+    ['tp-yt-paper-tooltip', {
+      show: '0.137.63',
+      _readyClients: '0.22.10',
+    }],
+    ['yt-img-shadow', {
+      thumbnailChanged_: '0.156.83',
+      setSrc_: '1.63.32',
+    }],
+    ['yt-live-chat-text-input-field-renderer', {
+      focusedChanged: '0.16.9',
+    }],
+    ['yt-live-chat-ticker-paid-message-item-renderer', {
+      setRevampContainerWidth: '0.85.39',
+      updateStatsBarAndMaybeShowAnimation: '3.119.57',
+    }],
+    ['yt-live-chat-text-message-renderer', {
+      updateMessage: '0.14.6',
+      updateHoverMessage: '0.15.7',
+      handleGetContextMenuResponse_: '',
+      handleGetContextMenuError: '',
+      shouldSupportWholeItemClick: '',
+    }],
+    ['yt-live-chat-docked-message', {
+      checkIntersections: '0.128.85',
+      onDockableMessagesChanged: '0.20.11',
+    }],
+    ['yt-live-chat-item-list-renderer', {
+      handleAddChatItemAction_: '1.174.101',
+      handleReplaceChatItemAction_: '1.71.35',
+      forEachItem_: '1.27.15',
+      showNewItems_: '0.199.92',
+      smoothScroll_: '1.168.95',
+      resetSmoothScroll_: '0.54.23',
+      setAtBottom: '0.60.37',
+      maybeResizeScrollContainer_: '1.31.12',
+      atBottomChanged_: '0.73.33',
+      isSmoothScrollEnabled_: '0.9.2',
+      canScrollToBottom_: '0.9.5',
+      flushActiveItems_: '',
+      scrollToBottom_: '',
+      maybeScrollToBottom_: '',
+    }],
+    ['yt-live-chat-message-input-renderer', {
+      updateTimeout: '1.50.33',
+      onFocusedChanged: '1.8.6',
+    }],
+    ['yt-live-chat-participant-list-renderer', {
+      stampDomArray_: '6.385.235',
+      flushRenderStamperComponentBindings_: '0.104.64',
+      onParticipantsChanged: '',
+      deferRenderStamperBinding_: '',
+      getStampContainer_: '',
+      getComponentName_: '',
+    }],
+    ['yt-live-chat-ticker-renderer', {
+      stampDomArraySplices_: '3.387.246',
+      stampDomArray_: '6.385.235',
+      createComponent_: '3.163.92',
+      handleLiveChatActions: '1.23.12',
+      removeTickerItemById: '1.90.46',
+      updateArrows: '',
+      stopScrolling: '',
+      maybeClampScroll: '',
+    }],
+    ['yt-live-chat-renderer', {
+      playerProgressChanged_: '3.172.101',
+      createTooltipIfRequired_: '0.28.13',
+      onMouseOver_: '1.120.81',
+      preprocessActions: '1.97.63',
+      immediatelyApplyLiveChatActions: '1.20.12',
+    }],
+    ['yt-live-chat-app', {
+      createComponent_: '3.163.92',
+    }],
+    ['yt-iframed-player-events-relay', {
+      handlePostMessage_: '1.110.56',
+    }],
+    ['yt-emoji-picker-renderer', {
+      updateButtons_: '',
+    }],
+  ];
+
+  // Properties (`|` for alternative names) and elements which must exist in the live components
+  const YT_ENGINE_INSTANCES = [
+    ['yt-live-chat-renderer', ['smoothedQueue|smoothedQueue_'], []],
+    ['yt-live-chat-item-list-renderer', ['activeItems_', 'visibleItems', 'items', 'itemScroller'], []],
+    ['yt-live-chat-ticker-renderer', ['tickerItems'], ['#ticker-bar', '#ticker-items']]
+  ];
+
+  /**
+   * Tell in DevTools whether YouTube changed something this script relies on.
+   * The original methods are collected before they are hooked. Signatures are computed later to keep the page load fast.
+   */
+  const checkYtEngine = () => {
+    const methodsOf = new Map(); // tag -> { method: expected signature(s) }
+    for (const [tags, methods] of YT_ENGINE_METHODS) {
+      for (const tag of tags.split(' ')) methodsOf.set(tag, { ...methodsOf.get(tag), ...methods });
+    }
+    const originals = new Map(); // tag -> { method: original function }
+    // getProto is always called before the methods are hooked, so no extra element is created here
+    collectYtMethods = (element, cProto) => {
+      const tag = element.localName || element.is;
+      const methods = methodsOf.get(tag);
+      if (!methods || originals.has(tag)) return;
+      const o = {};
+      for (const name in methods) o[name] = (cProto || 0)[name];
+      originals.set(tag, o);
+    };
+
+    const report = () => {
+      for (const tag of methodsOf.keys()) {
+        // not hooked at all
+        if (!originals.has(tag) && customElements.get(tag)) getProto(document.querySelector(tag) || (tag !== 'yt-live-chat-renderer' && document.createElement(tag)));
+      }
+      collectYtMethods = null;
+      const problems = [];
+      const functions = new Set();
+      const replaced = []; // by another userscript (e.g. YouTube Boost Chat) before this script. YouTube's coding cannot be checked
+      let count = 0;
+      for (const [tag, methods] of methodsOf) {
+        const o = originals.get(tag);
+        if (!o) {
+          problems.push(`<${tag}> is not registered`);
+          continue;
+        }
+        for (const name in methods) {
+          const expected = methods[name];
+          const f = o[name];
+          count++;
+          if (typeof f !== 'function') {
+            problems.push(`${tag}.${name} is missing`);
+          } else if (expected) {
+            const actual = fnIntegrity(f);
+            if (expected.split('|').includes(actual)) continue;
+            if (`${f}`.includes('\n ')) { // YouTube's coding is minified, without indentation
+              replaced.push(`${tag}.${name}`);
+            } else {
+              problems.push(`${tag}.${name} is changed; actual = ${actual}; expected = ${expected.replaceAll('|', ' or ')}`);
+              functions.add(f);
+            }
+          }
+        }
+      }
+      for (const [tag, props, selectors] of YT_ENGINE_INSTANCES) {
+        const element = document.querySelector(tag);
+        if (!element) continue; // e.g. chat is disabled
+        const cnt = insp(element);
+        for (const prop of props) {
+          count++;
+          if (!prop.split('|').some(k => k in cnt)) problems.push(`${tag}.${prop.replaceAll('|', ' or ')} is missing`);
+        }
+        for (const selector of selectors) {
+          count++;
+          if (!element.querySelector(selector)) problems.push(`${selector} is missing in <${tag}>`);
+        }
+      }
+      const url = (document.querySelector('script#base-js, script[src*="live_chat_base"]') || 0).src || 'unknown';
+      const versions = `${replaced.length > 0 ? `\nnot checked, replaced by another userscript: ${replaced.join(', ')}` : ''}\nlast checked (${YT_ENGINE_CHECKED.date}): ${YT_ENGINE_CHECKED.url}\ncurrent: ${url}`;
+      if (problems.length === 0) {
+        console.log(`[yt-chat-signature] YouTube engine check - OK (${count - replaced.length} of ${count} items)${versions}`);
+      } else {
+        console.warn(`[yt-chat-signature] YouTube engine is changed: ${problems.length} of ${count} items. Some features might not work.\n- ${problems.join('\n- ')}${versions}\n`, ...functions);
+      }
+    };
+    customElements.whenDefined('yt-live-chat-renderer').then(() => setTimeout(report, 5000));
+  };
 
   const px2cm = (px) => px * window.devicePixelRatio * 0.026458333;
   const px2mm = (px) => px * window.devicePixelRatio * 0.26458333;
@@ -2821,6 +3023,7 @@
   };
 
   const promiseForCustomYtElementsReady = new Promise(onRegistryReady);
+  promiseForCustomYtElementsReady.then(checkYtEngine); // must be the first, before any method is hooked
 
   const renderReadyPn = typeof ResizeObserver !== 'undefined' ? (sizingTarget) => {
 
