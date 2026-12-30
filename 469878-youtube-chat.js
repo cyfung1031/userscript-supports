@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Super Fast Chat
-// @version             0.102.40
+// @version             0.102.41
 // @license             MIT
 // @name:ja             YouTube スーパーファーストチャット
 // @name:zh-TW          YouTube 超快聊天
@@ -588,6 +588,18 @@
   const Image_ = Image;
   /** @type {typeof HTMLElement} */
   const HTMLElement_ = Reflect.getPrototypeOf(HTMLTitleElement);
+
+  const replaceAll = String.prototype.replaceAll ? function (str, pattern, replacement) {
+    return str.replaceAll(pattern, replacement);
+  } : function (str, search, replace) {
+    if (typeof search === 'string') {
+      return str.split(search).join(replace);
+    } else if (search instanceof RegExp) {
+      const newRegExp = new RegExp(search.source, search.flags + 'g');
+      return str.replace(newRegExp, replace);
+    }
+    throw new TypeError('The search argument must be a string or a RegExp');
+  };
 
   const nextBrowserTick_ = nextBrowserTick;
   if (typeof nextBrowserTick_ !== "function" || (nextBrowserTick_.version || 0) < 2) {
@@ -2689,7 +2701,7 @@
             if (`${f}`.includes('\n ')) { // YouTube's coding is minified, without indentation
               replaced.push(`${tag}.${name}`);
             } else {
-              problems.push(`${tag}.${name} is changed; actual = ${actual}; expected = ${expected.replaceAll('|', ' or ')}`);
+              problems.push(`${tag}.${name} is changed; actual = ${actual}; expected = ${replaceAll(expected, '|', ' or ')}`);
               functions.add(f);
             }
           }
@@ -2701,7 +2713,7 @@
         const cnt = insp(element);
         for (const prop of props) {
           count++;
-          if (!prop.split('|').some(k => k in cnt)) problems.push(`${tag}.${prop.replaceAll('|', ' or ')} is missing`);
+          if (!prop.split('|').some(k => k in cnt)) problems.push(`${tag}.${replaceAll(prop, '|', ' or ')} is missing`);
         }
         for (const selector of selectors) {
           count++;
@@ -4321,7 +4333,7 @@
             wmRemoved.set(componentName, wmList);
           }
           const data = cnt.data;
-          if (data) renderMap.delete(cnt.data);
+          if (data && kRef(renderMap.get(data)) === elm) renderMap.delete(data); // the entry can belong to the new node of the same data
 
           const elemCount2 = skipCount ? 0 : elm.querySelectorAll('yt-img-shadow').length;
 
@@ -5924,6 +5936,16 @@
 
               }
 
+              // YouTube connects this element after window load (i.e. after all avatar images are loaded).
+              // Until then the watch page does not send the player progress and no replay message can be shown.
+              const connectRelay = () => {
+                const relay = document.querySelector(tag);
+                if (relay && relay.usePatchedLifecycles && relay.lifecycleIsConnected === false) {
+                  relay.parentNode.insertBefore(relay, relay.nextSibling); // YouTube's patched insertBefore connects it
+                }
+              };
+              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', connectRelay, { once: true });
+              else connectRelay();
 
             })();
 
@@ -8049,7 +8071,8 @@
 
 
   
-            if (ENABLE_CHAT_MESSAGES_BOOSTED_STAMPING && `${mclp.flushActiveItems_}`.includes("this.push.apply(this,this.activeItems_)") && `${mclp.flushActiveItems_}`.includes(`this.splice("visibleItems",0,`)
+            const flushSrc = replaceAll(`${mclp.flushActiveItems_}`, '\n', ''); // minified code can be line-wrapped anywhere
+            if (ENABLE_CHAT_MESSAGES_BOOSTED_STAMPING && flushSrc.includes("this.push.apply(this,this.activeItems_)") && flushSrc.includes(`this.splice("visibleItems",0,`)
               && !cProto.notifyPath371 && !cProto.proceedStampDomArraySplices381_
               && !cProto.stampDomArraySplices381_ && !cProto.push377 && !cProto.splice377) {
 
