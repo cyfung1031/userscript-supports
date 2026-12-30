@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.13
+// @version     0.43.14
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -444,7 +444,7 @@
   _nmMap.add = _nmMap.addOriginal || _nmMap.add;
   const _nmMapV = new Set();
   _nmMapV.add = _nmMapV.addOriginal || _nmMapV.add;
-  if (MEMORY_RELEASE_MAP_SET_REMOVE_NODE && !Set.prototype.addOriginal && !Map.prototype.setOriginal) {
+  if (MEMORY_RELEASE_NF00 && MEMORY_RELEASE_MAP_SET_REMOVE_NODE && !Set.prototype.addOriginal && !Map.prototype.setOriginal) {
     const Node_ = Node;
     Set.prototype.addOriginal = Set.prototype.add;
     Set.prototype.add = function (n) {
@@ -603,8 +603,9 @@
 
   }
 
+  // __renderPath522__ is only for the debug of MEMORY_RELEASE_NF00
   const renderPathMake = (elements) => {
-    if(!elements) return;
+    if (!MEMORY_RELEASE_NF00 || !elements) return;
     if (!elements.length) elements = [elements];
     const s = new Set();
     s.add = s.addOriginal || s.add;
@@ -1587,10 +1588,12 @@
 
   }
 
-  const stampedNodes = new Map();  /* !!!!!! CAUTION FOR MEMORY LEAKAGE !!!!!!! */
+  const stampedNodes = new Map();
   stampedNodes.set = stampedNodes.setOriginal || stampedNodes.set;
-  const stampedFragment = new Map();  /* !!!!!! CAUTION FOR MEMORY LEAKAGE !!!!!!! */
+  const stampedFragment = new Map();
   stampedFragment.set = stampedFragment.setOriginal || stampedFragment.set;
+  const stampedNodesFinalizer = new FinalizationRegistry_(eid => stampedNodes.delete(eid));
+  const stampedFragmentFinalizer = new FinalizationRegistry_(fid => stampedFragment.delete(fid));
 
 
   class WeakNodeC extends Node {
@@ -1818,14 +1821,14 @@
             // console.log(988003)
             const T = kRef(Tw); // this
             const N = kRef(Nw); // __templateInfo
-            if (!T || !N) return;
-
-            // console.log(988004)
-            const R = kRef(Rw); // __data
             const X = kRef(Xw); // temp Data ?
             const A = kRef(Aw); // boolean ?
             if (typeof (X || 0) === 'object') gxx.delete(X);
             if (typeof (A || 0) === 'object') gxx.delete(A);
+            if (!T || !N) return;
+
+            // console.log(988004)
+            const R = kRef(Rw); // __data
 
             // console.log(988005)
             const nodeList_ = N.nodeList;
@@ -1880,7 +1883,7 @@
             // console.log(1737005, A)
 
             const hostElement = T.hostElement;
-            const pChildren = (hostElement instanceof Node && hostElement.isConnected === true) ? [...hostElement.childNodes] : null;
+            const pChildren = (MEMORY_RELEASE_NF00 && hostElement instanceof Node && hostElement.isConnected === true) ? [...hostElement.childNodes] : null;
             renderPathMake(pChildren);
 
             try {
@@ -2090,21 +2093,23 @@
 
     */
 
+    // WeakNodeC created since the last check; released after the check
     const wnc = new Set();
+    const wncKeys = new Set();
 
     const __listWeakNodeC__ = window.__listWeakNodeC__ = () => {
-      const result = __listWeakNodeC0__();
-      return [...result].sort();
+      __listWeakNodeC0__();
+      return [...wncKeys].sort();
     }
 
     const __listWeakNodeC0__ = () => {
-      let result = new Set();
       for (const nodeC of wnc) {
         for (const k of Object.getOwnPropertyNames(nodeC)) {
-          result.add(k)
+          wncKeys.add(k)
         }
       }
-      return result;
+      wnc.clear();
+      return wncKeys;
     }
 
     setInterval(() => {
@@ -2185,6 +2190,7 @@
               r.__fragId57__ = fid;
               if (!r[wk]) r[wk] = mWeakRef(r);
               stampedFragment.set(fid, r[wk]);
+              stampedFragmentFinalizer.register(r, fid);
 
               if (r.nodeList) {
                 const nl = r.nodeList;
@@ -2200,6 +2206,7 @@
                     nl[i] = wn;
                     // we believe the stampedNodes shall be attached to the document DomTree
                     stampedNodes.set(eid, t[wk]);
+                    stampedNodesFinalizer.register(t, eid);
                     t.__weakNodeCId57__ = eid;
                   } else {
                     if (t instanceof ShadowRoot) {
@@ -4659,12 +4666,12 @@
                       if (!this[wk]) this[wk] = mWeakRef(this);
                       let a = this[wk];
                       let c = new MutationObserver(function () {
-                        if (!this.__templateCollection011__[0]) throw Error("dom-if requires a <template> child"); // to be reviewed
-                        if (c && a) {
+                        const domIf = kRef(a);
+                        if (domIf) {
+                          if (!(domIf.__templateCollection011__ || domIf.getElementsByTagName('template'))[0]) throw Error("dom-if requires a <template> child"); // to be reviewed
                           c.disconnect();
-                          a = kRef(a);
-                          a && a.__render();
-                          a && (a.__templateCollection011__ = null);
+                          domIf.__render();
+                          domIf.__templateCollection011__ = null;
                         }
                         c = null;
                         a = null;
@@ -5857,12 +5864,12 @@
                 ) : 0;
 
             if (caseInt === 6 && t.previousCharacter && t.character && rnt.__previousRender61__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr62::${t.previousCharacter}>${t.character}`] === rnt.__previousRender61__) {
+              if (rnt.__previousKey__ === `lcr62::${t.previousCharacter}>${t.character}`) {
                 return rnt.__previousRender61__;
               }
             }
             if (caseInt === 1 && t.numberText.length > 0 && rnt.__previousRender61__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr65::${t.numberValue}>${t.numberText}`] === rnt.__previousRender61__) {
+              if (rnt.__previousKey__ === `lcr65::${t.numberValue}>${t.numberText}`) {
                 return rnt.__previousRender61__;
               }
             }
@@ -5927,12 +5934,12 @@
                 ) : 0;
 
             if (caseInt === 6 && t.previousCharacter && t.character && rnt.__previousRender63__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr62::${t.previousCharacter}>${t.character}`] === rnt.__previousRender63__) {
+              if (rnt.__previousKey__ === `lcr62::${t.previousCharacter}>${t.character}`) {
                 return rnt.__previousRender63__;
               }
             }
             if (caseInt === 1 && t.numberText.length > 0 && rnt.__previousRender63__ && fireTimeDiff < 9400) {
-              if (rnt[`lcr65::${t.numberValue}>${t.numberText}`] === rnt.__previousRender63__) {
+              if (rnt.__previousKey__ === `lcr65::${t.numberValue}>${t.numberText}`) {
                 return rnt.__previousRender63__;
               }
             }
@@ -5996,7 +6003,7 @@
               rnt.__previousRender61__ = undefined;
               rnt.__previousRender63__ = undefined;
             }
-            if (c33) rnt[c33] = r;
+            rnt.__previousKey__ = c33;
           }
           return r;
         }
@@ -6444,6 +6451,9 @@
 
   const queueMicrotask_ = typeof queueMicrotask === 'function' ? queueMicrotask : (f) => (Promise.resolve().then(f), void 0);
 
+  // report as uncaught without stopping the caller
+  const reportError_ = (e) => queueMicrotask_(() => { throw e });
+
   FIX_ICON_RENDER && whenCEDefined('yt-icon').then(async () => {
 
 
@@ -6489,7 +6499,11 @@
       const tasks = taskStack.slice();
       taskStack.length = 0;
       for (const task of tasks) {
-        task();
+        try {
+          task();
+        } catch (e) {
+          reportError_(e);
+        }
       }
     })
     const cm = document.createComment('1');
@@ -7283,7 +7297,11 @@
           excuted = false;
           return;
         }
-        task.fn(task);
+        try {
+          task.fn(task);
+        } catch (e) {
+          reportError_(e); // the queue must go on, otherwise nothing can be stamped later
+        }
         const t1 = nativeNow();
         if(t1 - t0 > 10){
           t0 = 0;
@@ -7504,7 +7522,7 @@
       const useMicroTaskQueue2 = evaluteUseMicroTaskQueue(ax, containerId, hostIs, this, this.hostElement);
 
       const container = this.getStampContainer7409_(containerId);
-      const pChildren = (container instanceof Node && container.isConnected) ? [...container.children] : [];
+      const pChildren = (MEMORY_RELEASE_NF00 && container instanceof Node && container.isConnected) ? [...container.children] : null;
       renderPathMake(pChildren)
 
       containerMapping.set(container, 
@@ -7564,7 +7582,7 @@
       useMicroTaskQueue2 ? addTask2(f) : f();
       executeTasks();
 
-      Promise.resolve(pChildren).then(pChildren => {
+      pChildren && Promise.resolve(pChildren).then(pChildren => {
         for (const node of pChildren) {
           if (node.isConnected === false) {
             _removedElements.addNode(node); // rn54006
@@ -9979,6 +9997,11 @@
 
         // console.log('gkp.start',gkp.start);
         // console.log('gkp.stop',gkp.stop);
+        if (!keyFuncC || !keyBoolD || !keyCidj) {
+          reportYtEngine(`player rAF g.${k} is not hooked; ${JSON.stringify({ keyFuncC, keyBoolD, keyCidj, keyWindow })}`, gk, gkp.start, gkp.stop);
+          return;
+        }
+
         gkp._activation = false;
 
         gkp.start = function () {
@@ -10229,9 +10252,9 @@
             } else if (typeof b === "object") {
               for (const t in b) {
                 if (t === "transform") {
-                  r[1] = u[t];
+                  r[1] = b[t];
                   u(a, t, r, 0);
-                  u[t] = r[1];
+                  b[t] = r[1];
                 } else {
                   r[0] = 2;
                 }
@@ -11794,6 +11817,7 @@
             dummy = document.createElement(ytTag);
             cProto = insp(dummy).constructor.prototype;
 
+            if (typeof cProto.doIdomRender !== 'function') return; // removed in YouTube engine 2026.12
             cProto.doIdomRender13 = cProto.doIdomRender;
             cProto.doIdomRender = doIdomRender;
 
