@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                YouTube Boost Chat
 // @namespace           UserScripts
-// @version             0.3.37
+// @version             0.3.38
 // @license             MIT
 // @match               https://*.youtube.com/live_chat*
 // @author              CY Fung
@@ -1387,7 +1387,7 @@ SOFTWARE.
 
       .bst-membership-message[class]{
 
-        --yt-live-chat-sponsor-text-color: var(--bst-default-text-color);
+        --yt-live-chat-sponsor-text-color: #fff;
         --yt-live-chat-item-timestamp-display: var( --yt-live-chat-paid-message-timestamp-display,none );
         --yt-live-chat-moderator-color: var(--yt-spec-static-overlay-text-secondary);
         --yt-live-chat-footer-button-text-color: #030303;
@@ -1398,8 +1398,9 @@ SOFTWARE.
 
 
 
-      .bst-membership-message .bst-message-username[class]{
-        color: var(--bst-default-text-color);
+      .bst-membership-message .bst-message-username[class],
+      .bst-membership-message .bst-message-entry-header .bst-message-body{
+        color: var(--yt-live-chat-sponsor-text-color);
       }
 
 
@@ -1777,6 +1778,110 @@ SOFTWARE.
         pointer-events: initial !important;
       }
 
+      /* light theme: same colors as the original chat */
+
+      .bst-message-list:not([dark]) {
+        --yt-live-chat-secondary-text-color: #606060;
+        --yt-live-chat-moderator-color: #065fd4;
+        --yt-live-chat-verified-color: #0f0f0f;
+        --yt-live-chat-author-chip-owner-background-color: #0f0f0f;
+        --yt-live-chat-author-chip-owner-text-color: #f1f1f1;
+        --yt-live-chat-vem-background-color: rgba(0, 0, 0, 0.1);
+      }
+
+      .bst-message-list:not([dark]) .bst-message-time {
+        color: var(--yt-live-chat-secondary-text-color);
+      }
+
+      .bst-message-list:not([dark]) .bst-sponsorship-purchase .bst-message-time,
+      .bst-message-list:not([dark]) .bst-paid-sticker .bst-message-time {
+        color: inherit;
+      }
+
+      .bst-message-list:not([dark]) .bst-message-entry[is-verified=""][author-type=""] .bst-message-name-color {
+        --bst-username-color: var(--yt-live-chat-verified-color);
+      }
+
+      .bst-message-list:not([dark]) .bst-message-entry[author-type="owner"],
+      .bst-message-list:not([dark]) .bst-membership-message,
+      .bst-message-list:not([dark]) .bst-sponsorship-purchase,
+      .bst-message-list:not([dark]) .bst-paid-message,
+      .bst-message-list:not([dark]) .bst-paid-sticker {
+        --yt-live-chat-verified-color: currentColor;
+      }
+
+      .bst-message-list:not([dark]) .bst-membership-message .bst-message-name-color {
+        color: var(--yt-live-chat-sponsor-text-color);
+      }
+
+      .bst-message-list:not([dark]) .bst-membership-message[author-type="moderator"] .bst-message-name-color,
+      .bst-message-list:not([dark]) .bst-membership-message[author-type="moderator"] .bst-message-username,
+      .bst-message-list:not([dark]) .bst-membership-message .bst-message-entry-header .bst-membership-subtext {
+        color: rgba(255, 255, 255, 0.7);
+      }
+
+      .bst-message-list:not([dark]) .bst-membership-message .bst-message-entry-header:not(.bst-message-entry-followed-by-body) {
+        --yt-live-chat-sponsor-header-color: var(--yt-live-chat-sponsor-color);
+      }
+
+      .bst-message-list:not([dark]) .bst-sponsorship-purchase .bst-message-entry-line {
+        color: #fff;
+      }
+
+      .bst-message-list:not([dark]) .bst-sponsorship-purchase .bst-message-entry-line .bst-message-name-color[class] {
+        --bst-username-color: rgba(255, 255, 255, 0.7);
+        color: var(--bst-username-color);
+      }
+
+      .bst-message-list:not([dark]) .bst-gift-message .bst-message-name-color {
+        --bst-username-color: var(--yt-live-chat-sponsor-color);
+      }
+
+      .bst-message-list:not([dark]) .bst-viewer-engagement-message .bst-message-entry-highlight {
+        --bst-highlight-color: var(--yt-live-chat-vem-background-color);
+      }
+
+      /* deleted messages: same as the original chat */
+
+      .bst-message-entry[is-deleted] .bst-message-body {
+        font-style: italic;
+        color: var(--yt-live-chat-deleted-message-color);
+      }
+
+      .bst-paid-message[is-deleted] .bst-message-body,
+      .bst-paid-sticker[is-deleted] .bst-message-body,
+      .bst-sponsorship-purchase[is-deleted] .bst-message-body,
+      .bst-membership-message[is-deleted] .bst-message-entry-body .bst-message-body {
+        color: inherit;
+        opacity: 0.7;
+      }
+
+      .bst-paid-message[is-deleted] .bst-message-body {
+        color: var(--yt-live-chat-paid-message-color, var(--bst-default-text-color));
+      }
+
+      .bst-paid-sticker[is-deleted] .bst-message-body {
+        color: var(--yt-live-chat-paid-sticker-chip-text-color, var(--bst-default-text-color));
+      }
+
+      .bst-membership-message[is-deleted] .bst-message-entry-body .bst-message-body {
+        color: var(--yt-live-chat-sponsor-text-color);
+      }
+
+      .bst-membership-message[is-deleted] .bst-message-entry-header .bst-message-body {
+        font-style: inherit;
+        color: var(--yt-live-chat-sponsor-text-color);
+      }
+
+      .bst-membership-message[is-deleted] .bst-name-field,
+      .bst-membership-message[is-deleted] .bst-message-profile-holder,
+      .bst-sponsorship-purchase[is-deleted] .bst-name-field,
+      .bst-sponsorship-purchase[is-deleted] .bst-message-profile-holder,
+      .bst-gift-message[is-deleted] .bst-name-field,
+      .bst-gift-message[is-deleted] .bst-message-profile-holder {
+        display: none;
+      }
+
     `
   }
 
@@ -1945,6 +2050,14 @@ SOFTWARE.
   }
 
 
+  // same conditions as the icon helper in yt-live-chat-author-badge-renderer
+  const getNewBadgeIcon = (iconType) => {
+    const flags = (typeof yt !== "undefined" ? ((yt || 0).config_ || 0).EXPERIMENT_FLAGS : 0) || 0;
+    if (iconType === 'MODERATOR' && flags.enable_new_shield_moderator_badge === true) return 'yt-sys-icons:shield_empty';
+    if (iconType === 'VERIFIED' && flags.live_chat_improved_visibility_style_for_web === true) return 'yt-sys-icons:check_circle_thick';
+    return '';
+  }
+
   const formatters = {
     authorBadges(badge, xItem) {  // performance concern? (11.0ms)
 
@@ -1985,7 +2098,9 @@ SOFTWARE.
             let elmWR = null;
             let onYtIconCreated = (el) => {
               const cnt = insp(el);
-              cnt.icon = "live-chat-badges:" + type;
+              const newIcon = getNewBadgeIcon(icon.iconType);
+              cnt.icon = newIcon || ("live-chat-badges:" + type);
+              if (newIcon) cnt.defaultToFilled = true;
               reflectApply(_setAttribute, el, ['icon-type', type]);
               tooltipText = tooltipText();
               reflectApply(_setAttribute, el, ['shared-tooltip-text', tooltipText]);
@@ -2990,6 +3105,15 @@ SOFTWARE.
           return html`<img ref="${onImgCreated}" class="${className}" src="${src}" alt="${alt}" shared-tooltip-text="${tooltipText}" data-emoji-id="${emojiId}" is-custom-emoji="${isCustomEmoji}" /><bst-tooltip>${() => (kRef(tooltipTarget()) || 1) === (kRef(elmWR) || 2) ? tooltipDisplay() : ''}</bst-tooltip>`;
 
         }
+      } else if (p1 === 'O') {
+        // "View original" for moderators
+        const onShowOriginalClick = (e) => {
+          e.preventDefault();
+          const data = xItem.wItem;
+          data.__showOriginal__ = true;
+          W(data);
+        };
+        return html`<a href="#" onClick="${onShowOriginalClick}">${() => v1}</a>`;
       }
 
       return '';
@@ -3025,7 +3149,7 @@ SOFTWARE.
     });
 
     return html`
-  <div class="bst-message-entry bst-viewer-engagement-message" message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}">
+  <div class="bst-message-entry bst-viewer-engagement-message" message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}" is-deleted="${() => xItem.getField('isDeleted')}">
   <div classList=(${() => ({ 'bst-message-container': true, 'bst-message-container-f': mf() !== xItem.uid() })})>
   <div class="bst-message-entry-highlight"></div>
   <div class="bst-message-entry-line">
@@ -3116,7 +3240,7 @@ SOFTWARE.
 
 
     return html`
-  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-paid-message`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}">
+  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-paid-message`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}" is-deleted="${() => xItem.getField('isDeleted')}">
   <div classList=(${() => ({ 'bst-message-container': true, 'bst-message-container-f': mf() !== xItem.uid() })})>
   <span class="bst-message-profile-holder"><a class="bst-message-profile-anchor"><${SolidProfileImg} profileImgSrc=(${() => profileUrl}) /></a></span>
   <div class="bst-message-entry-highlight"></div>
@@ -3171,7 +3295,7 @@ SOFTWARE.
     const setupFn = xItem.setupFn;
 
     return html`
-  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-message-entry-ll`]: true, [`bst-membership-message`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}">
+  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-message-entry-ll`]: true, [`bst-membership-message`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}" is-deleted="${() => xItem.getField('isDeleted')}">
   <div classList=(${() => ({ 'bst-message-container': true, 'bst-message-container-f': mf() !== xItem.uid() })})>
   <div classList=(${() => ({ "bst-message-entry-header": true, "bst-message-entry-followed-by-body": xItem.getField('hasMessageBody') })})>
     <span class="bst-message-profile-holder"><a class="bst-message-profile-anchor"><${SolidProfileImg} profileImgSrc=(${() => profileUrl}) /></a></span>
@@ -3190,7 +3314,7 @@ SOFTWARE.
           </div>
         </div>
       </div>
-      <div class="bst-message-body bst-message-body-next-to-head">${() => {
+      <div classList=(${() => ({ "bst-message-body": true, "bst-message-body-next-to-head": true, "bst-membership-subtext": !R(data).headerPrimaryText })})>${() => {
         return convertYTtext(R(data).headerPrimaryText || R(data).headerSubtext);
         // new member - only data.headerSubtext
         // return convertYTtext(data.headerSubtext)
@@ -3237,7 +3361,7 @@ SOFTWARE.
     const setupFn = xItem.setupFn;
 
     return html`
-  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-gift-message`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}">
+  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-gift-message`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}" is-deleted="${() => xItem.getField('isDeleted')}">
   <div classList=(${() => ({ 'bst-message-container': true, 'bst-message-container-f': mf() !== xItem.uid() })})>
   <span class="bst-message-profile-holder"><a class="bst-message-profile-anchor"><${SolidProfileImg} profileImgSrc=(${() => profileUrl}) /></a></span>
   <div class="bst-message-entry-highlight"></div>
@@ -3298,7 +3422,7 @@ SOFTWARE.
     const setupFn = xItem.setupFn;
 
     return html`
-  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-sponsorship-purchase`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}">
+  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-sponsorship-purchase`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}" is-deleted="${() => xItem.getField('isDeleted')}">
   <div classList=(${() => ({ 'bst-message-container': true, 'bst-message-container-f': mf() !== xItem.uid() })})>
   <span class="bst-message-profile-holder"><a class="bst-message-profile-anchor"><${SolidProfileImg} profileImgSrc=(${() => profileUrl}) /></a></span>
   <div class="bst-message-entry-highlight"></div>
@@ -3352,7 +3476,7 @@ SOFTWARE.
     const setupFn = xItem.setupFn;
 
     return html`
-  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-paid-sticker`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}">
+  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-paid-sticker`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}" is-deleted="${() => xItem.getField('isDeleted')}">
   <div classList=(${() => ({ 'bst-message-container': true, 'bst-message-container-f': mf() !== xItem.uid() })})>
   <span class="bst-message-profile-holder"><a class="bst-message-profile-anchor"><${SolidProfileImg} profileImgSrc=(${() => profileUrl}) /></a></span>
   <div class="bst-message-entry-highlight" style=(${() => ({ '--bst-paid-sticker-bg': `url(${(xItem.getStickerURL(80, 256))})` })})></div>
@@ -3411,7 +3535,7 @@ SOFTWARE.
 
 
     return html`
-  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-${xItem.wKey}`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}">
+  <div classList=(${() => ({ 'bst-message-entry': true, [`bst-${xItem.wKey}`]: true, 'bst-message-entry-holding': entryHolding() === xItem.uid() })}) message-uid="${() => xItem.uid()}" view-pos=(${() => xItem.viewPosAttr()}) message-id="${() => R(data).id}" ref="${setupFn}" author-type="${() => xItem.getField('authorType')}" is-deleted="${() => xItem.getField('isDeleted')}" is-verified="${() => xItem.getField('isVerified')}">
   <div classList=(${() => ({ 'bst-message-container': true, 'bst-message-container-f': mf() !== xItem.uid() })})>
   <span class="bst-message-profile-holder"><a class="bst-message-profile-anchor"><${SolidProfileImg} profileImgSrc=(${() => profileUrl}) /></a></span>
   <div class="bst-message-entry-highlight"></div>
@@ -4038,6 +4162,14 @@ SOFTWARE.
     return '';
   }
 
+  function isAuthorVerified(authorBadges) {
+    if (!authorBadges || !(authorBadges.length >= 1)) return false;
+    for (const badge of authorBadges) {
+      if (badge?.liveChatAuthorBadgeRenderer?.icon?.iconType === 'VERIFIED') return true;
+    }
+    return false;
+  }
+
   // function getProfilePic(min, max) {
   //   if (!this.wItem) return null;
   //   let w = this.getField("authorObject").authorPhoto || 0;
@@ -4288,6 +4420,12 @@ SOFTWARE.
 
     const messageXT = createMemo(() => {
       const data = R(wItem);
+      if (data.deletedStateMessage && !data.__showOriginal__) {
+        const notice = messageFlatten(data.deletedStateMessage);
+        const showOriginalText = wKey === 'liveChatTextMessageRenderer' ? convertYTtext(data.showOriginalContentMessage) : null;
+        const b1 = String.fromCharCode(0xE274);
+        return showOriginalText ? `${notice}${b1};O${b1},${showOriginalText}` : notice;
+      }
       const m1 = rendererFlag() === 1 ? data.header?.liveChatSponsorshipsHeaderRenderer?.primaryText : data.message;
       return messageFlatten(m1);
     });
@@ -4303,7 +4441,14 @@ SOFTWARE.
         case "rendererFlag": {
           return rendererFlag();
         }
+        case "isDeleted": {
+          return data.deletedStateMessage ? '' : null;
+        }
+        case "isVerified": {
+          return isAuthorVerified(data.authorBadges) ? '' : null;
+        }
         case "hasMessageBody": {
+          if (data.deletedStateMessage) return true;
           const message = rendererFlag() === 1 ? data.header?.liveChatSponsorshipsHeaderRenderer?.primaryText : data.message;
           if (typeof (message || 0) !== 'object') return false;
           if (message.simpleText) return true;
@@ -4509,12 +4654,140 @@ SOFTWARE.
     return r;
   }
 
+  // The YouTube engine which this script was last checked with. Update it together with the signatures.
+  const YT_ENGINE_CHECKED = {
+    date: '2026.12.30',
+    // `am` and `rs` differ between users.
+    url: 'https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.live_chat_base.en_US.jJWrFIIlVUQ.2021.O/am=AAAAAAAAAEAABgAg/d=0/br=1/rs=AGKMywHRRMcfrSy3BEVfZOBM8aND_RE1og'
+  };
+
+  // tag -> [{ method: signature, or '' if the method only has to exist }, properties, selectors]
+  const YT_ENGINE_ITEMS = {
+    'yt-live-chat-item-list-renderer': [{
+      handleLiveChatActions_: '1.38.16',
+      handleLiveChatAction_: '1.92.64',
+      handleAddChatItemAction_: '1.174.101',
+      handleRemoveChatItemAction_: '1.193.97',
+      handleRemoveChatItemByAuthorAction: '1.152.85',
+      handleReplaceChatItemAction_: '1.71.35',
+      updateItemDataFields: '4.98.51',
+      forEachItem_: '1.27.15',
+      flushActiveItems_: '0.155.81',
+      clearList: '0.102.49',
+      canScrollToBottom_: '0.9.5',
+      scrollToBottom_: '0.26.7',
+      onScrollItems_: '1.17.9',
+      atBottomChanged_: '0.73.33',
+      computeIsEmpty_: '0.7.4',
+      maybeAddDockableMessage_: '1.60.27',
+    }, ['$', 'activeItems_', 'visibleItems', 'ytRendererBehavior', '_setPendingProperty', '_invalidateProperties'], ['#items', '#item-offset']],
+    'yt-live-chat-text-message-renderer': [{
+      showContextMenu: '1.51.25',
+      fetchContextMenu: '0.61.37',
+    }, [], []],
+    'yt-live-chat-text-input-field-renderer': [{
+      setText: '',
+      onInputChange: '',
+    }, ['emojiManager'], []],
+    'yt-live-chat-app': [{
+      handleOpenPopupAction: '3.323.189',
+      completeOpenPopupAction_: '3.325.208',
+      handleClosePopupAction_: '2.194.111',
+    }, ['popups_'], []],
+  };
+
+  // Signature = `${params}.${symbols}.${words}`, same as fnIntegrity in YouTube Super Fast Chat (line wraps and method name are not counted)
+  const fnSignature = (f) => {
+    const p = `${f}`, l = p.length;
+    let s = 0, w = 0, i = 0, q = 0, c = 0;
+    let inWord = true;
+    while (i < l && ((c = p.charCodeAt(i)) === 95 || c === 36 || (c >= 48 && c <= 57) || ((c | 32) >= 97 && (c | 32) <= 122))) i++;
+    if (c !== 40) i = 0;
+    for (; i < l; i++) {
+      c = p.charCodeAt(i);
+      if (c === 10 || c === 13) continue;
+      if ((c | 32) >= 97 && (c | 32) <= 122) {
+        if (!inWord) {
+          w++;
+          if (q === 36) s--;
+          inWord = true;
+        }
+      } else {
+        s++;
+        inWord = false;
+      }
+      q = c;
+    }
+    return `${f.length}.${s}.${w}`;
+  };
+
+  /**
+   * Tell in DevTools (one log per page) whether YouTube changed something this script relies on.
+   * The methods to be replaced are collected before hooking. Signatures are computed later to keep the page load fast.
+   */
+  const checkYtEngine = (listProto) => {
+    const listTag = 'yt-live-chat-item-list-renderer';
+    const originals = {};
+    for (const name in YT_ENGINE_ITEMS[listTag][0]) originals[name] = listProto[name];
+
+    setTimeout(() => {
+      const problems = [];
+      const functions = new Set();
+      const replaced = []; // by another userscript. YouTube's coding cannot be checked
+      let count = 0;
+      for (const tag in YT_ENGINE_ITEMS) {
+        const [methods, props, selectors] = YT_ENGINE_ITEMS[tag];
+        const element = document.querySelector(tag) || (customElements.get(tag) && tag !== 'yt-live-chat-app' ? document.createElement(tag) : null);
+        if (!element) {
+          problems.push(`<${tag}> is not found`);
+          continue;
+        }
+        const cnt = insp(element);
+        for (const name in methods) {
+          const expected = methods[name];
+          const f = tag === listTag ? originals[name] : cnt[name];
+          count++;
+          if (typeof f !== 'function') {
+            const key = name.replace('_', '').toLowerCase();
+            const candidates = Object.getOwnPropertyNames(cnt.constructor.prototype).filter(k => k !== name && k.toLowerCase().includes(key));
+            problems.push(`${tag}.${name} is missing; candidates = ${candidates.join(', ') || 'none'}`);
+          } else if (expected) {
+            const actual = fnSignature(f);
+            if (actual === expected) continue;
+            if (`${f}`.includes('\n ')) { // YouTube's coding is minified, without indentation
+              replaced.push(`${tag}.${name}`);
+            } else {
+              problems.push(`${tag}.${name} is changed; actual = ${actual}; expected = ${expected}`);
+              functions.add(f);
+            }
+          }
+        }
+        for (const prop of props) {
+          count++;
+          if (!(prop in cnt)) problems.push(`${tag}.${prop} is missing`);
+        }
+        for (const selector of selectors) {
+          count++;
+          if (element.isConnected && !element.querySelector(selector)) problems.push(`${selector} is missing in <${tag}>`);
+        }
+      }
+      const url = (document.querySelector('script#base-js, script[src*="live_chat_base"]') || 0).src || 'unknown';
+      const versions = `${replaced.length > 0 ? `\nnot checked, replaced by another userscript: ${replaced.join(', ')}` : ''}\nlast checked (${YT_ENGINE_CHECKED.date}): ${YT_ENGINE_CHECKED.url}\ncurrent: ${url}`;
+      if (problems.length === 0) {
+        console.log(`[yt-bst] YouTube engine check - OK (${count - replaced.length} of ${count} items)${versions}`);
+      } else {
+        console.warn(`[yt-bst] YouTube engine is changed: ${problems.length} of ${count} items. Some features might not work.\n- ${problems.join('\n- ')}${versions}\n`, ...functions);
+      }
+    }, 5000);
+  };
+
   whenCEDefined('yt-live-chat-item-list-renderer').then(() => {
     let dummy;
     let cProto;
     dummy = document.createElement('yt-live-chat-item-list-renderer');
     if (!(dummy instanceof Element)) return;
     cProto = insp(dummy).constructor.prototype;
+    checkYtEngine(cProto); // before any method is hooked
     cProto.connectedCallback882 = cProto.connectedCallback;
 
     // share same objects
@@ -5417,7 +5690,7 @@ SOFTWARE.
           if (!messageList) return;
           const isDark = document.documentElement.hasAttribute('dark')
           if (isDark) reflectApply(_setAttribute, messageList, ['dark', '']);
-          else reflectApply(_removeAttribute, messageList, []);
+          else reflectApply(_removeAttribute, messageList, ['dark']);
         };
         (new MutationObserver(attributeFn)).observe(document.documentElement, { attributes: true });
         attributeFn();
@@ -5815,7 +6088,7 @@ SOFTWARE.
         });
         if (entries.length >= 1) {
           if (entries.length > 1) console.warn('entries.length >= 1');
-          for (const entry of entries) {
+          for (const entry of entries.reverse()) { // from the end, such that idx is still valid after splice
             const [tag, idx] = entry;
             this.splice(tag, idx, 1);
             if (tag === "visibleItems") this.resetSmoothScroll_();
@@ -5848,9 +6121,11 @@ SOFTWARE.
         const replacementTo = [];　// expected number of entries - less than or equal to 1
 
         this.forEachItem_(function (tag, p, idx) {
-          const aObjId = (p[fk] || 0).id || undefined;
+          const aObj = p[fk] || 0;
+          const aObjId = aObj.id || undefined;
           if (aObjId === aClientId || aObjId === eId) {
-            replacementTo.push([tag, p, idx]);
+            if (aObj.hoverMessage && !e.hoverMessage) replaceExistingItem = true; // YouTube keeps the existing item
+            else replacementTo.push([tag, p, idx]);
           }
         });
 
@@ -5906,7 +6181,7 @@ SOFTWARE.
                 if (typeof (p[fk] || 0) === 'object') p[fk].__flushDiscarded__ = false;
                 replaceExistingItem = true;
               } else {
-                this.activeItems_.splice(tag, idx, 1, c);
+                this.activeItems_.splice(idx, 1, c);
                 replaceExistingItem = true;
               }
             } else {
@@ -5925,6 +6200,15 @@ SOFTWARE.
         replaceExistingItem || this.activeItems_.push(c);
       };
 
+    }
+    if (!cProto.updateItemDataFields72 && typeof cProto.updateItemDataFields === 'function' && cProto.updateItemDataFields.length === 4) {
+      cProto.updateItemDataFields72 = cProto.updateItemDataFields;
+      // YouTube sets deletedStateMessage on the item data directly. Solid has to be notified.
+      cProto.updateItemDataFields = function (tag, idx, key, fields) {
+        this.updateItemDataFields72(tag, idx, key, fields);
+        const item = messageList ? this[tag]?.[idx]?.[key] : null;
+        if (item) W(item);
+      };
     }
     if (!cProto.handleReplaceChatItemAction72_ && typeof cProto.handleReplaceChatItemAction_ === 'function' && cProto.handleReplaceChatItemAction_.length === 1) {
       cProto.handleReplaceChatItemAction72_ = cProto.handleReplaceChatItemAction_;
@@ -6303,6 +6587,7 @@ f.handleRemoveChatItemAction_ = function(a) {
               fetchContextMenu: cnt.fetchContextMenu,
 
               handleGetContextMenuResponse_: function (a) {
+                if (a.response && !a.liveChatItemContextMenuSupportedRenderers) a = a.response; // wrapped, depending on YouTube's network layer
                 a.isSuccess = true;
                 menuMenuCache.set(messageUid, a);
                 resolve(a);
@@ -6660,8 +6945,9 @@ f.handleRemoveChatItemAction_ = function(a) {
             break;
           }
 
-          rcSignalAdd(1);
           const entry = rearrangedW[rJ];
+          if (!removeFromActiveItems(entry.flushItem)) continue; // removed by YouTube while flushing
+          rcSignalAdd(1);
           {
             const {
               flushItem,  // flushItem is object so it content can be replaced since rearrangedW
@@ -6675,7 +6961,6 @@ f.handleRemoveChatItemAction_ = function(a) {
                 visibleItems.shift();
               }
             }
-            removeFromActiveItems(flushItem);
             mfChange(uid);
             visibleItems.push(flushItem);
           }
