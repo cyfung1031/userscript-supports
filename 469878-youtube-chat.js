@@ -11122,7 +11122,13 @@
                 const a = (this || 0).data;
                 const image = ((this || 0).$ || 0).image;
 
-                if (isIconByHelper && (a || 0).icon) return reflectApply(this.dataChanged86, this, arguments);
+                if (isIconByHelper && (a || 0).icon) {
+                  // the helper depends only on iconType and page-constant flags, so the same iconType always gives the same yt-icon
+                  const iconType = a.icon.iconType;
+                  if (iconType && iconType === this.iconType86 && ((image || 0).firstElementChild || 0).nodeName === 'YT-ICON') return;
+                  this.iconType86 = iconType;
+                  return reflectApply(this.dataChanged86, this, arguments);
+                }
 
                 if (image && a && image.firstElementChild) {
                   const exisiting = image.firstElementChild;
@@ -13181,9 +13187,9 @@
                 }
               } else {
                 if (wm.has(p)) {
-                  wm.remove(p);
+                  wm.delete(p);
                   for (const e of p.getElementsByTagName('*')) {
-                    wm.remove(e);
+                    wm.delete(e);
                   }
                 }
               }
@@ -13642,19 +13648,20 @@
       */
 
 
-      (FASTER_ICON_RENDERING && Promise.all(
+      // yt-icon-shape is a custom element only in the older icon renderer. In the newer one (2026.12.30) it is just a CSS class,
+      // so this never runs there; skipping the icon shape there would show different artwork (e.g. more_vert, close).
+      FASTER_ICON_RENDERING && Promise.all(
         [
           customElements.whenDefined("yt-icon-shape"),
           customElements.whenDefined("yt-icon")
           //  document.createElement('icon-shape'),
         ]
-      )).then(() => {
+      ).then(() => {
         let cq = 0;
         let dummys = [document.createElement('yt-icon-shape'), document.createElement('yt-icon')]
         for (const dummy of dummys) {
           let cProto = getProto(dummy);
-          if (cProto && typeof cProto.shouldRenderIconShape === 'function' && !cProto.shouldRenderIconShape571 && cProto.shouldRenderIconShape.length === 1) {
-            assertor(() => fnIntegrity(cProto.shouldRenderIconShape, '1.70.38'));
+          if (cProto && typeof cProto.shouldRenderIconShape === 'function' && !cProto.shouldRenderIconShape571 && cProto.shouldRenderIconShape.length === 1 && assertor(() => fnIntegrity(cProto.shouldRenderIconShape, '1.70.38'))) {
             cq++;
             cProto.shouldRenderIconShape571 = cProto.shouldRenderIconShape;
             cProto.shouldRenderIconShape = function (a) {
@@ -13676,7 +13683,7 @@
         } else {
           console.log("modified shouldRenderIconShape - N", cq)
         }
-      });
+      }).catch(console.warn);
 
       customElements.whenDefined("yt-invalidation-continuation").then(() => {
 
