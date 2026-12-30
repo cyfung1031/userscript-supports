@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Super Fast Chat
-// @version             0.102.39
+// @version             0.102.40
 // @license             MIT
 // @name:ja             YouTube スーパーファーストチャット
 // @name:zh-TW          YouTube 超快聊天
@@ -1570,33 +1570,6 @@
   }
 
 
-  class LimitedSizeSet extends Set {
-    constructor(n) {
-      super();
-      this.limit = n;
-    }
-
-    add(key) {
-      if (!super.has(key)) {
-        super.add(key);
-        let n = super.size - this.limit;
-        if (n > 0) {
-          const iterator = super.values();
-          do {
-            const firstKey = iterator.next().value; // Get the first (oldest) key
-            super.delete(firstKey); // Delete the oldest key
-          } while (--n > 0)
-        }
-      }
-    }
-
-    removeAdd(key) {
-      super.delete(key);
-      this.add(key);
-    }
-
-  }
-
 
   function deepCopy(obj, skipKeys) {
     skipKeys = skipKeys || [];
@@ -2202,15 +2175,21 @@
     let p1 = null;
     let p2 = null;
     let p3 = null;
-    setInterval(() => {
+    let cid = 0;
+    const tick = () => {
       if (p1) p1.resolve();
       p1 = p2;
       p2 = p3;
       p3 = null;
-    }, 345.00123);
+      if (!p1 && !p2) {
+        clearInterval(cid);
+        cid = 0;
+      }
+    };
 
     return () => {
       const p = (p3 || (p3 = new PromiseExternal()));
+      if (!cid) cid = setInterval(tick, 345.00123);
       return p;
     };
 
@@ -3472,8 +3451,6 @@
 
 
   let kptPF = null;
-  const emojiPrefetched = new LimitedSizeSet(PREFETCH_LIMITED_SIZE_EMOJI);
-  const authorPhotoPrefetched = new LimitedSizeSet(PREFETCH_LIMITED_SIZE_AUTHOR_PHOTO);
 
   const linkerOnload = function () {
     this.resolveFn({
@@ -3962,7 +3939,7 @@
         }
       };
 
-      const { key, stamperDomClass, preloadFn } = options;
+      const { key, stamperDomClass } = options;
 
       // const newDoc = document.implementation.createHTMLDocument("NewDoc");
       const pSpace = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
@@ -4228,12 +4205,6 @@
 
         };
 
-        let imgPreloadPr = null;
-        if (isMessageListRendering) {
-          const addedItems = renderList.filter(item => item === 'object' && (item instanceof Node));
-          imgPreloadPr = preloadFn(addedItems)();
-        }
-
         spliceTempDisabled = false;
 
         // const pt1 = performance.now();
@@ -4315,7 +4286,6 @@
           imgPaths.clear();
           imgPromises.length = 0;
         }
-        if (imgPreloadPr) await imgPreloadPr;
 
         // const batching = [];
         // let j = 0;
@@ -4329,7 +4299,8 @@
 
           const elm = elNode;
           const cnt = insp(elm);
-          let elemCount1 = elm.querySelectorAll('yt-img-shadow').length;
+          const skipCount = window.__fixTemplateReuse1058__;
+          const elemCount1 = skipCount ? 0 : elm.querySelectorAll('yt-img-shadow').length;
 
           const elParent = elm.parentNode;
           if (elm.__requestRemovalAt003__) {
@@ -4352,14 +4323,14 @@
           const data = cnt.data;
           if (data) renderMap.delete(cnt.data);
 
-          let elemCount2 = elm.querySelectorAll('yt-img-shadow').length;
+          const elemCount2 = skipCount ? 0 : elm.querySelectorAll('yt-img-shadow').length;
 
           const [p1, p2] = [reuseFixDataViewModel(elm), reuseFixYtIconRendering(elm)];
 
           sideProcesses.push(p1);
           sideProcesses.push(p2);
 
-          if (!window.__fixTemplateReuse1058__ && elemCount1 !== elemCount2) return; // cannot reuse
+          if (elemCount1 !== elemCount2) return; // cannot reuse
 
           Promise.all([elm, wmList, p1, p2]).then((r) => {
             const [elm, wmList] = r;
@@ -5862,8 +5833,10 @@
 
                 const handlePostMessageAfterPromiseB = (da) => {
 
-                  const lcr = document.querySelector('yt-live-chat-renderer');
-                  const psc = document.querySelector("yt-player-seek-continuation");
+                  const lcrElm = document.querySelector('yt-live-chat-renderer');
+                  const pscElm = document.querySelector("yt-player-seek-continuation");
+                  const lcr = lcrElm && lcrElm.replayBuffer_ ? lcrElm : insp(lcrElm);
+                  const psc = pscElm && pscElm.fireSeekContinuation_ ? pscElm : insp(pscElm);
                   if (lcr && psc && lcr.replayBuffer_) {
 
                     const rbProgress = lcr.replayBuffer_.lastVideoOffsetTimeMsec;
@@ -5879,12 +5852,12 @@
                     if (front_ && back_ && rbProgress > daProgress && back_.length > 2 && back_.some(e => e && +e.videoOffsetTimeMsec > daProgress) && back_.some(e => e && +e.videoOffsetTimeMsec < daProgress)) {
                       // no action
                       // console.log('ss1')
-                    } else if (rbProgress < daProgress + 3400 && rbProgress > daProgress - 1200) {
-                      //  daProgress - 1200 < rbProgress < daProgress + 3400
+                    } else if (rbProgress < daProgress + 3400 && rbProgress > daProgress - 15000) {
+                      // daProgress - 15000 < rbProgress < daProgress + 3400
+                      // YouTube loads the next chunk by itself for a small gap; seeking would drop the messages already loaded
                       // console.log('ss2')
                     } else {
 
-                      lcr.previousProgressSec = 1E-5;
                       // lcr._setIsSeeking(!0),
                       lcr.replayBuffer_.clear()
                       psc.fireSeekContinuation_(da['yt-player-video-progress']);
@@ -8076,56 +8049,6 @@
 
 
   
-            const preloadFn = (acItems) => {
-              let waitFor = [];
-              /** @type {Set<string>} */
-              const imageLinks = new Set();
-              imageLinks.add = imageLinks.addOriginal || imageLinks.add;
-
-              if (ENABLE_PRELOAD_THUMBNAIL || EMOJI_IMAGE_SINGLE_THUMBNAIL || AUTHOR_PHOTO_SINGLE_THUMBNAIL) {
-                for (const item of acItems) {
-                  fixLiveChatItem(item, imageLinks);
-                }
-              }
-              if (ENABLE_PRELOAD_THUMBNAIL && kptPF !== null && (kptPF & (8 | 4)) && imageLinks.size > 0) {
-
-                // reference: https://github.com/Yuanfang-fe/Blog-X/issues/34
-                const rel = kptPF & 8 ? 'subresource' : kptPF & 16 ? 'preload' : kptPF & 4 ? 'prefetch' : '';
-                // preload performs the high priority fetching.
-                // prefetch delays the chat display if the video resoruce is demanding.
-
-                if (rel) {
-
-                  imageLinks.forEach(imageLink => {
-                    let d = false;
-                    if (SKIP_PRELOAD_EMOJI && imageLink.includes('.ggpht.com/')) return;
-                    const isEmoji = imageLink.includes('/emoji/');
-                    const pretechedSet = isEmoji ? emojiPrefetched : authorPhotoPrefetched;
-                    if (!pretechedSet.has(imageLink)) {
-                      pretechedSet.add(imageLink);
-                      d = true;
-                    }
-                    if (d) {
-                      waitFor.push(linker(null, rel, imageLink, 'image'));
-
-                    }
-                  })
-
-                }
-
-              }
-              imageLinks.clear();
-
-              return async () => {
-                if (waitFor.length > 0) {
-                  await Promise.race([new Promise(r => setTimeout(r, 250)), Promise.all(waitFor)]);
-                }
-                waitFor.length = 0;
-                waitFor = null;
-              };
-
-            };
-
             if (ENABLE_CHAT_MESSAGES_BOOSTED_STAMPING && `${mclp.flushActiveItems_}`.includes("this.push.apply(this,this.activeItems_)") && `${mclp.flushActiveItems_}`.includes(`this.splice("visibleItems",0,`)
               && !cProto.notifyPath371 && !cProto.proceedStampDomArraySplices381_
               && !cProto.stampDomArraySplices381_ && !cProto.push377 && !cProto.splice377) {
@@ -8134,8 +8057,7 @@
 
                 rendererStamperFactory(cProto, {
                   key: 'proceedStampDomArraySplices381_',
-                  stamperDomClass: 'style-scope yt-live-chat-item-list-renderer yt-live-chat-item-list-stampdom',
-                  preloadFn
+                  stamperDomClass: 'style-scope yt-live-chat-item-list-renderer yt-live-chat-item-list-stampdom'
                 });
                 
                 cProto.notifyPath371 = cProto.notifyPath;
@@ -9303,16 +9225,12 @@
 
           // console.log(1237, liveOffsetMs, cntData.durationSec)
 
-          if (liveOffsetMs > 0) {
-            cntData.durationSec -= Math.floor(liveOffsetMs / 1000);
-            if (cntData.durationSec < 0) cntData.durationSec = 0;
-            // console.log(1238, liveOffsetMs, cntData.durationSec)
-            if (!cntData.durationSec) {
-              try {
-                cnt.requestRemoval();
-              } catch (e) { }
-              return;
-            }
+          // durationSec is the remaining time at __timestampActionRequest__. tk is based on the same time, so durationSec shall not be changed here.
+          if (liveOffsetMs > 0 && Math.floor(liveOffsetMs / 1000) >= cntData.durationSec) {
+            try {
+              cnt.requestRemoval();
+            } catch (e) { }
+            return;
           }
 
 
