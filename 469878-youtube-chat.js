@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Super Fast Chat
-// @version             0.102.35
+// @version             0.102.36
 // @license             MIT
 // @name:ja             YouTube スーパーファーストチャット
 // @name:zh-TW          YouTube 超快聊天
@@ -2399,28 +2399,103 @@
     }
   */
 
+  const reportedSignatures = new Set();
+
+  /**
+   * Explain a signature mismatch. Each distinct mismatch is reported once.
+   * @param {Function} f
+   * @param {string} actual `${params}.${symbols}.${words}`
+   * @param {string[]} expected
+   */
+  const reportSignatureMismatch = (f, actual, expected) => {
+    const key = `${f.name}|${actual}|${expected.join('|')}`;
+    if (reportedSignatures.has(key)) return;
+    reportedSignatures.add(key);
+    const [n1, s1, w1] = actual.split('.').map(Number);
+    const src = `${f}`;
+    const eq = src.indexOf('=');
+    const hasDefaultParam = eq > 0 && eq < src.indexOf('{');
+    const signed = (x) => (x > 0 ? `+${x}` : `${x}`);
+    const reasons = expected.map((e) => {
+      const [n0, s0, w0] = e.split('.').map(Number);
+      const parts = [];
+      if (n1 !== n0) parts.push(`params ${n0} -> ${n1}${n1 < n0 && hasDefaultParam ? ' (default parameters are not counted by Function.length)' : ''}`);
+      if (s1 !== s0) parts.push(`symbols ${signed(s1 - s0)}`);
+      if (w1 !== w0) parts.push(`words ${signed(w1 - w0)}`);
+      return `vs ${e}: ${parts.join(', ')}`;
+    });
+    console.warn(`[yt-chat-signature] ${f.name || '(anonymous)'} fnIntegrity=false; actual = ${actual}; expected = ${expected.join(' or ')}; ${reasons.join('; ')}\n`, f);
+  };
+
+  /**
+   * Explain why a prototype cannot be hooked: missing members (with similarly named candidates) and unexpected parameter counts.
+   * Call it only when a hook is skipped.
+   * @param {string} tag
+   * @param {Object} cProto
+   * @param {Object<string, number[]>} members member name -> accepted Function.length values
+   */
+  const reportHookMismatch = (tag, cProto, members) => {
+    const simplify = (k) => {
+      let r = '';
+      for (const c of k.toLowerCase()) if (c >= 'a' && c <= 'z') r += c;
+      return r;
+    };
+    let names = null;
+    for (const [name, lengths] of Object.entries(members)) {
+      const f = cProto[name];
+      if (typeof f === 'function') {
+        if (!lengths.includes(f.length)) console.warn(`[yt-chat-signature] ${tag}.${name}: params = ${f.length}; expected = ${lengths.join(' or ')}; signature = ${fnIntegrity(f)}\n`, f);
+        continue;
+      }
+      if (!names) {
+        names = new Set();
+        for (let o = cProto; o && o !== HTMLElement.prototype && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
+          for (const k of Object.getOwnPropertyNames(o)) names.add(k);
+        }
+      }
+      const target = simplify(name);
+      const candidates = [...names].filter((k) => {
+        const u = simplify(k);
+        return u.length > 4 && (u.includes(target) || target.includes(u));
+      });
+      console.warn(`[yt-chat-signature] ${tag}.${name} is not a function (${typeof f}); candidates: ${candidates.join(', ') || 'none'}`);
+    }
+  };
+
+  /**
+   * Signature = `${params}.${symbols}.${words}`
+   * Line wraps inserted by YouTube's compiler and the name in method shorthand (`foo_(a){}` vs `function(a){}`) are not counted.
+   * @param {Function} f
+   * @param {string} [d] expected signature(s), separated by `|`
+   */
   const fnIntegrity = (f, d) => {
 
 
     if (!f || typeof f !== 'function') {
-      console.warn('f is not a function', f);
+      console.warn('f is not a function', f, d ? `expected signature = ${d}` : '');
       return;
     }
     // return; // M44
-    let p = `${f}`, s = 0, j = -1, w = 0, q = ' ';
-    // return; // M44
-    for (let i = 0, l = p.length; i < l; i++) {
-      let t = p[i];
-      if (((t >= 'a' && t <= 'z') || (t >= 'A' && t <= 'Z'))) {
-        if (j < i - 1) {
+    const p = `${f}`, l = p.length;
+    let s = 0, w = 0, i = 0, q = 0, c = 0;
+    let inWord = true; // the leading word (`function` or method name) is not counted
+    // skip the name in method shorthand
+    while (i < l && ((c = p.charCodeAt(i)) === 95 /* _ */ || c === 36 /* $ */ || (c >= 48 && c <= 57) || ((c | 32) >= 97 && (c | 32) <= 122))) i++;
+    if (c !== 40 /* ( */) i = 0;
+    for (; i < l; i++) {
+      c = p.charCodeAt(i);
+      if (c === 10 || c === 13) continue; // line wrap
+      if ((c | 32) >= 97 && (c | 32) <= 122) { // a-z A-Z
+        if (!inWord) {
           w++;
-          if (q === '$') s--;
+          if (q === 36 /* $ */) s--;
+          inWord = true;
         }
-        j = i;
       } else {
         s++;
+        inWord = false;
       }
-      q = t;
+      q = c;
     }
     // if(p.length > 44 && p.length < 50){
 
@@ -2446,8 +2521,9 @@
     let itz = `${f.length}.${s}.${w}`;
     if (!d) {
       return itz;
-    } else if (itz !== d) {
-      console.warn('fnIntegrity=false', itz);
+    }
+    if (itz !== d && !`|${d}|`.includes(`|${itz}|`)) {
+      reportSignatureMismatch(f, itz, d.split('|'));
       return false;
     } else {
       return true;
@@ -2938,6 +3014,12 @@
         // }
 
       } else {
+        // the renderer can be created before this promise callback; hook the prototype immediately as "method 1" does
+        __LCRInjection__ = __LCRInjection__ | 4;
+        for (const f of LCRImmedidates) {
+          f(dummy);
+        }
+        LCRImmedidates.length = 0;
         console.log('[yt-chat-lcr] lcr exists');
       }
       return dummy;
@@ -4972,7 +5054,7 @@
 
         console1.log(`Data Manipulation Boost = ${canDoReplacement}`);
 
-        assertor(() => fnIntegrity(cProto.attached, '0.32.22')) // just warning
+        assertor(() => fnIntegrity(cProto.attached, '0.32.22|0.30.19')) // just warning
         if (typeof cProto.flushRenderStamperComponentBindings_ === 'function') {
           const fiRSCB = fnIntegrity(cProto.flushRenderStamperComponentBindings_);
           console1.log(`flushRenderStamperComponentBindings_ ### ${fiRSCB} ###`);
@@ -7216,7 +7298,7 @@
               // const fI = fnIntegrity(mclp.clearList);
 
               // assertor(() => fnIntegrity(mclp.clearList, '0.120.58')); // 2026.10.01
-              assertor(() => fnIntegrity(mclp.clearList, '0.122.60')); // 2026.10.02
+              assertor(() => fnIntegrity(mclp.clearList, '0.122.60|0.102.49')); // 2026.10.02, 2026.12.30
 
             }
 
@@ -7544,7 +7626,7 @@
         if ((_flag0281_ & 0x2) == 0) {
           if ((mclp.showNewItems_ || 0).length === 0 && ENABLE_NO_SMOOTH_TRANSFORM) {
 
-            assertor(() => fnIntegrity(mclp.showNewItems_, '0.201.93')); // 2026.10.01
+            assertor(() => fnIntegrity(mclp.showNewItems_, '0.201.93|0.199.92')); // 2026.10.01, 2026.12.30
 
             /* 
   
@@ -7705,7 +7787,7 @@
         if ((_flag0281_ & 0x40) == 0) {
 
           if (ENABLE_NO_SMOOTH_TRANSFORM && SUPPRESS_refreshOffsetContainerHeight_ && typeof mclp.refreshOffsetContainerHeight_ === 'function' && !mclp.refreshOffsetContainerHeight26_ && mclp.refreshOffsetContainerHeight_.length === 0) {
-            assertor(() => fnIntegrity(mclp.refreshOffsetContainerHeight_, '0.31.21'));
+            assertor(() => fnIntegrity(mclp.refreshOffsetContainerHeight_, '0.31.21|0.35.21'));
             mclp.refreshOffsetContainerHeight26_ = mclp.refreshOffsetContainerHeight_;
             mclp.refreshOffsetContainerHeight_ = function () {
               // var a = this.itemScroller.clientHeight;
@@ -7776,7 +7858,7 @@
               } else if (sfi === '0.137.81' || sfi === '0.138.81') {
                 // e.g. https://www.youtube.com/yts/jsbin/live_chat_polymer-vflCyWEBP/live_chat_polymer.js
               } else {
-                assertor(() => fnIntegrity(mclp.flushActiveItems_, '0.157.86'))
+                assertor(() => fnIntegrity(mclp.flushActiveItems_, '0.157.86|0.155.81'))
                  || logFn('mclp.flushActiveItems_', mclp.flushActiveItems_)();
               }
             }
@@ -8261,7 +8343,7 @@
             } else if (mclp.handleLiveChatActions3641_){
               
             } else {
-              assertor(() => fnIntegrity(mclp.handleLiveChatActions_, '1.40.20'))
+              assertor(() => fnIntegrity(mclp.handleLiveChatActions_, '1.40.20|1.38.16'))
                 || logFn('mclp.handleLiveChatActions_', mclp.handleLiveChatActions_)();
             }
 
@@ -9217,7 +9299,7 @@
             // console.log('isAnimationPausedChanged', typeof cProto.isAnimationPausedChanged)
 
             // <<< to be reviewed cProto.updateTimeout --- isTimingFunctionHackable -- doHack >>>
-            const isTimingFunctionHackable = fnIntegrity(cProto.startCountdown, '2.66.37') && fnIntegrity(cProto.updateTimeout, '1.76.45') && fnIntegrity(cProto.isAnimationPausedChanged, '2.56.30')
+            const isTimingFunctionHackable = fnIntegrity(cProto.startCountdown, '2.66.37|1.58.33') && fnIntegrity(cProto.updateTimeout, '1.76.45') && fnIntegrity(cProto.isAnimationPausedChanged, '2.56.30')
             if (!isTimingFunctionHackable) console1.log('isTimingFunctionHackable = false');
             withTimerFn_ = isTimingFunctionHackable ? 2 : 1;
           } else {
@@ -9345,7 +9427,7 @@
 
           const canDoAdvancedTicking = 1 &&
             ATTEMPT_TICKER_ANIMATION_START_TIME_DETECTION &&
-            typeof cProto.startCountdown === 'function' && !cProto.startCountdown49 && cProto.startCountdown.length === 2 &&
+            typeof cProto.startCountdown === 'function' && !cProto.startCountdown49 && (cProto.startCountdown.length === 2 || cProto.startCountdown.length === 1) && // (a, b) or (a, b = 0)
             typeof cProto.updateTimeout === 'function' && !cProto.updateTimeout49 && cProto.updateTimeout.length === 1 &&
             typeof cProto.isAnimationPausedChanged === 'function' && !cProto.isAnimationPausedChanged49 && cProto.isAnimationPausedChanged.length === 2 &&
             typeof cProto.setContainerWidth === 'function' && cProto.setContainerWidth.length === 0 &&
@@ -9961,6 +10043,15 @@
 
           } else if (USE_ADVANCED_TICKING) {
             console1.log(`USE_ADVANCED_TICKING[#${tagI}] is not injected.`);
+            if (tag !== 'yt-live-chat-ticker-renderer') { // the container has no countdown
+              reportHookMismatch(tag, cProto, {
+                startCountdown: [1, 2],
+                updateTimeout: [1],
+                isAnimationPausedChanged: [2],
+                setContainerWidth: [0],
+                requestRemoval: [0]
+              });
+            }
           }
 
 
@@ -10158,7 +10249,7 @@
             };
             cProto.removeTickerItemById = function (a) {
               // console.log('removeTickerItemById#01', a);
-              if (this.tickerItemsQuery !== '#ticker-items' || typeof (a || 0) !== 'string') return this.removeTickerItemById737(a);
+              if ((this.tickerItemsQuery || '#ticker-items') !== '#ticker-items' || typeof (a || 0) !== 'string') return this.removeTickerItemById737(a);
               // console.log('removeTickerItemById#02', a);
               const hostElement = this.hostElement;
               if (!hostElement || !a) return this.removeTickerItemById737(a);
@@ -10402,7 +10493,7 @@
 
           if (RAF_FIX_scrollIncrementally && typeof cProto.startScrolling === 'function' && typeof cProto.scrollIncrementally === 'function'
             && '|1.43.31|1.44.31|'.indexOf('|' + fnIntegrity(cProto.startScrolling) + '|') >= 0
-            && '|1.78.45|1.82.43|1.43.31|'.indexOf('|' + fnIntegrity(cProto.scrollIncrementally) + '|') >= 0) {
+            && '|1.78.45|1.82.43|1.43.31|1.84.45|'.indexOf('|' + fnIntegrity(cProto.scrollIncrementally) + '|') >= 0) {
             // to be replaced by animator
 
             cProto.startScrolling = function (a) {
@@ -10467,7 +10558,8 @@
                  */
 
             cProto.__getTickerBarQuery__ = function () {
-              const tickerBarQuery = this.tickerBarQuery === '#items' ? this.$.items : this.hostElement.querySelector(this.tickerBarQuery);
+              // 2026.12.30: this.tickerBarQuery is removed; "#ticker-bar" is hardcoded in YouTube's coding
+              const tickerBarQuery = this.tickerBarQuery === '#items' ? this.$.items : this.hostElement.querySelector(this.tickerBarQuery || '#ticker-bar');
               return tickerBarQuery;
             }
 
@@ -10524,7 +10616,7 @@
           } else {
             assertor(() => fnIntegrity(cProto.startScrolling, '1.43.31'))
               || logFn('cProto.startScrolling', cProto.startScrolling)();
-            assertor(() => fnIntegrity(cProto.scrollIncrementally, '1.78.45'))
+            assertor(() => fnIntegrity(cProto.scrollIncrementally, '1.78.45|1.84.45'))
               || logFn('cProto.scrollIncrementally', cProto.scrollIncrementally)();
             console1.log('RAF_FIX: scrollIncrementally', tag, "NG")
           }
@@ -10823,7 +10915,7 @@
               console1.log('checkIntersections: function - OK')
               console1.log('onDockableMessagesChanged: function - OK')
 
-              doHack = fnIntegrity(cProto.detached, '0.32.22') && fnIntegrity(cProto.checkIntersections, '0.128.85') && fnIntegrity(cProto.onDockableMessagesChanged, '0.20.11')
+              doHack = fnIntegrity(cProto.detached, '0.32.22|0.30.19') && fnIntegrity(cProto.checkIntersections, '0.128.85') && fnIntegrity(cProto.onDockableMessagesChanged, '0.20.11')
 
             } else {
 
@@ -10890,8 +10982,11 @@
                 cnt.dockableMessages.length && !cnt.intersectRAF && (cnt.intersectRAF = rafHub.request(cnt.boundCheckIntersections))
               }
 
+              cProto.detached48 = cProto.detached;
               cProto.detached = function () {
-                this.intersectRAF && rafHub.cancel(this.intersectRAF)
+                this.intersectRAF && rafHub.cancel(this.intersectRAF);
+                this.intersectRAF = 0; // rafHub id; not for window.cancelAnimationFrame
+                return this.detached48();
               }
 
               console1.log('ENABLE_RAF_HACK_DOCKED_MESSAGE', tag, "OK")
@@ -10990,12 +11085,14 @@
             const cProto_dataChanged_fI = typeof cProto.dataChanged === 'function' ? fnIntegrity(cProto.dataChanged) : "";
 
 
-            if (typeof cProto.dataChanged === 'function' && !cProto.dataChanged86 && '|0.209.131|'.includes(`|${cProto_dataChanged_fI}|`)) {
+            if (typeof cProto.dataChanged === 'function' && !cProto.dataChanged86 && '|0.209.131|0.148.96|'.includes(`|${cProto_dataChanged_fI}|`)) {
 
               const B = (k) => {
                 const EXPERIMENT_FLAGS = typeof yt === "object" ? ((yt || 0).config_ || 0).EXPERIMENT_FLAGS : {};
                 return EXPERIMENT_FLAGS[k];
               };
+
+              const isIconByHelper = cProto_dataChanged_fI === '0.148.96'; // 2026.12.30: icon is determined by a non-accessible helper function
 
               cProto.dataChanged86 = cProto.dataChanged;
               cProto.dataChanged = function () {
@@ -11024,6 +11121,8 @@
 
                 const a = (this || 0).data;
                 const image = ((this || 0).$ || 0).image;
+
+                if (isIconByHelper && (a || 0).icon) return reflectApply(this.dataChanged86, this, arguments);
 
                 if (image && a && image.firstElementChild) {
                   const exisiting = image.firstElementChild;
@@ -11236,7 +11335,7 @@
               console1.log("cProto.dataChanged - OK");
 
             } else {
-              assertor(() => fnIntegrity(cProto.dataChanged, '0.209.131'));
+              assertor(() => fnIntegrity(cProto.dataChanged, '0.209.131|0.148.96'));
               console1.log("cProto.dataChanged - NG");
 
             }
@@ -11299,9 +11398,11 @@
           }
 
 
-          if (cProto && typeof cProto.preprocessActions_ === 'function' && cProto.preprocessActions_.length === 1 && !cProto.preprocessActions82_) {
-            cProto.preprocessActions82_ = cProto.preprocessActions_;
-            cProto.preprocessActions_ = function (arr) {
+          // 2026.12.30: preprocessActions_ is renamed to preprocessActions
+          const preprocessActionsKey = typeof (cProto || 0).preprocessActions_ === 'function' ? 'preprocessActions_' : 'preprocessActions';
+          if (cProto && typeof cProto[preprocessActionsKey] === 'function' && cProto[preprocessActionsKey].length === 1 && !cProto.preprocessActions82_) {
+            cProto.preprocessActions82_ = cProto[preprocessActionsKey];
+            cProto[preprocessActionsKey] = function (arr) {
 
               const ct_ = Date.now();
 
@@ -11314,6 +11415,8 @@
               }
               return arr;
             };
+          } else if (cProto && !cProto.preprocessActions82_) {
+            reportHookMismatch(tag, cProto, { preprocessActions: [1] });
           }
 
 
@@ -11370,7 +11473,9 @@
           const _flag0281_ = window._flag0281_;
 
 
-          if ((_flag0281_ & 0x40000) === 0x40000 && cProto && typeof cProto.preprocessActions_ === 'function' && cProto.preprocessActions_.length === 1 && !cProto.preprocessActions92_) {
+          // 2026.12.30: preprocessActions_ is renamed to preprocessActions; smoothedQueue_ is renamed to smoothedQueue
+          const preprocessActionsKey = typeof (cProto || 0).preprocessActions_ === 'function' ? 'preprocessActions_' : 'preprocessActions';
+          if ((_flag0281_ & 0x40000) === 0x40000 && cProto && typeof cProto[preprocessActionsKey] === 'function' && cProto[preprocessActionsKey].length === 1 && !cProto.preprocessActions92_) {
             // we can disable smooth message emitting if boost chat is enabled (0x40000)
             let byPass = false;
             let q33 = false;
@@ -11384,9 +11489,9 @@
                 if (!q33) {
                   const keys = Object.getOwnPropertyNames(this);
                   for (const key of keys) {
-                    if (`${key}`.endsWith('_estimatedUpdateInterval')) key_estimatedUpdateInterval = key;
-                    else if (`${key}`.endsWith('_lastUpdateTime')) key_lastUpdateTime = key;
-                    else if (`${key}`.endsWith('_messageQueue')) key_messageQueue = key;
+                    if (key === 'estimatedUpdateInterval' || key.endsWith('_estimatedUpdateInterval')) key_estimatedUpdateInterval = key; // JSC$10797_estimatedUpdateInterval or estimatedUpdateInterval
+                    else if (key === 'lastUpdateTime' || key.endsWith('_lastUpdateTime')) key_lastUpdateTime = key; // JSC$10797_lastUpdateTime or lastUpdateTime
+                    else if (key === 'messageQueue' || key.endsWith('_messageQueue')) key_messageQueue = key; // JSC$10797_messageQueue or messageQueue
                     else continue;
                     if (key_estimatedUpdateInterval && key_lastUpdateTime && key_messageQueue) break;
                   }
@@ -11447,14 +11552,14 @@
               byPass = false;
               return r;
             };
-            cProto.preprocessActions92_ = cProto.preprocessActions_;
-            cProto.preprocessActions_ = function (arr) {
+            cProto.preprocessActions92_ = cProto[preprocessActionsKey];
+            cProto[preprocessActionsKey] = function (arr) {
 
               arr = this.preprocessActions92_(arr);
 
               try {
 
-                const smoothedQueue_ = this.smoothedQueue_;
+                const smoothedQueue_ = this.smoothedQueue_ || this.smoothedQueue;
                 if (smoothedQueue_ && !smoothedQueue_.__fix018__) {
                   smoothedQueue_.__fix018__ = true;
                   if (!smoothedQueue_.emitSmoothedMessages018 && typeof smoothedQueue_.emitSmoothedMessages === 'function' && smoothedQueue_.emitSmoothedMessages.length === 0) {
@@ -11973,7 +12078,7 @@
 
               if (cProto && typeof cProto.updateMessage === 'function' && !cProto.updateMessage373 && cProto.updateMessage.length === 0 && fnIntegrity(cProto.updateMessage)) {
                 const w = fnIntegrity(cProto.updateMessage);
-                if (w !== '0.24.12' && w !== '0.36.21') {
+                if (w !== '0.24.12' && w !== '0.36.21' && w !== '0.14.6') {
                   console.warn('updateMessage signature changed', w, '0.24.12', cProto.updateMessage);
                 } else {
                   cProto.updateMessage373 = true;
@@ -11984,7 +12089,7 @@
 
               if (cProto && typeof cProto.updateHoverMessage === 'function' && !cProto.updateHoverMessage373 && cProto.updateHoverMessage.length === 0 && fnIntegrity(cProto.updateHoverMessage)) {
                 const w = fnIntegrity(cProto.updateHoverMessage);
-                if (w !== '0.25.13') {
+                if (w !== '0.25.13' && w !== '0.15.7') {
                   console.warn('updateHoverMessage signature changed', w, '0.25.13', cProto.updateHoverMessage);
                 } else {
                   cProto.updateHoverMessage373 = true;
