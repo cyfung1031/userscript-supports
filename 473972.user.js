@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.12
+// @version     0.43.13
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -6607,7 +6607,8 @@
       return this.useYtSysIconsetForMissingIcons671(...arguments);
     }
 
-    cProto.getIconManager = function () { // 10+
+    // 2026.12.30: getIconManager and getIconShapeData are removed
+    if (cProto.getIconManager671) cProto.getIconManager = function () { // 10+
 
       if (!this.__ytIconSetup588__) setupYtIcon(this);
       if (!this.__resolved__) this.__resolved__ = {};
@@ -6616,7 +6617,7 @@
       return r;
     }
 
-    cProto.getIconShapeData = function () { // 10+
+    if (cProto.getIconShapeData671) cProto.getIconShapeData = function () { // 10+
 
       if (!this.__ytIconSetup588__) setupYtIcon(this);
 
@@ -8198,32 +8199,161 @@
 
   const assertor = (f) => f() || console.assert(false, `${f}`);
 
+  // The YouTube engine which the signatures in this script were last checked with. Update it together with the signatures.
+  const YT_ENGINE_CHECKED = {
+    date: '2026.12.30',
+    scheduler: 'https://www.youtube.com/s/desktop/10f48ce7/jsbin/scheduler.vflset/scheduler.js',
+    player: 'https://www.youtube.com/s/player/e03ac44d/player_es6_tcl.vflset/en_US/base.js',
+    // `am` and `rs` differ between users
+    main: 'https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.base_module_set.en_US.7y4BxdKEazE.2021.O/am=AAAAAACAABAADABo/d=1/br=1/rs=AGKMywHzjZM0N-i6At1UDZ8U58fYJp50Vw/m=base',
+    chat: 'https://www.youtube.com/s/_/ytmainappweb/_/js/k=ytmainappweb.live_chat_base.en_US.jJWrFIIlVUQ.2021.O/am=AAAAAAAAAAAgBgAg/d=0/br=1/rs=AGKMywFiLj8MSbMg674BCMjiXBrImudDVg'
+  };
+
+  const ytEngineVersions = () => {
+    const current = [];
+    for (const { src } of document.scripts) {
+      if (src.includes('/scheduler.js') || src.includes('/s/player/') || src.includes('ytmainappweb.')) current.push(src);
+    }
+    const checked = [YT_ENGINE_CHECKED.scheduler, ...(isChatRoomURL ? [YT_ENGINE_CHECKED.chat] : [YT_ENGINE_CHECKED.player, YT_ENGINE_CHECKED.main])];
+    return `\nlast checked (${YT_ENGINE_CHECKED.date}):\n  ${checked.join('\n  ')}\ncurrent:\n  ${current.join('\n  ') || 'unknown'}\n`;
+  };
+
+  /** Tell what is changed in YouTube's coding. `args` are the related objects for inspection. */
+  const reportYtEngine = (message, ...args) => {
+    console.warn(`[yt-js-engine-tamer] [signature] YouTube engine is changed. ${message}${ytEngineVersions()}`, ...args);
+  };
+
+  /**
+   * Signature = `${params}.${symbols}.${words}`
+   * Line wraps inserted by YouTube's compiler and the name in method shorthand (`foo_(a){}` vs `function(a){}`) are not counted.
+   * See YT_ENGINE_CHECKED for the YouTube engine which the signatures were last checked with.
+   * @param {Function} f
+   * @param {string} [d] expected signature(s), separated by `|`
+   */
   const fnIntegrity = (f, d) => {
     if (!f || typeof f !== 'function') {
-      console.warn('f is not a function', f);
+      console.warn('f is not a function', f, d ? `expected signature = ${d}` : '');
       return;
     }
-    let p = `${f}`, s = 0, j = -1, w = 0, q = ' ';
-    for (let i = 0, l = p.length; i < l; i++) {
-      const t = p[i];
-      if (((t >= 'a' && t <= 'z') || (t >= 'A' && t <= 'Z'))) {
-        if (j < i - 1) {
+    const p = `${f}`, l = p.length;
+    let s = 0, w = 0, i = 0, q = 0, c = 0;
+    let inWord = true; // the leading word (`function` or method name) is not counted
+    // skip the name in method shorthand
+    while (i < l && ((c = p.charCodeAt(i)) === 95 /* _ */ || c === 36 /* $ */ || (c >= 48 && c <= 57) || ((c | 32) >= 97 && (c | 32) <= 122))) i++;
+    if (c !== 40 /* ( */) i = 0;
+    for (; i < l; i++) {
+      c = p.charCodeAt(i);
+      if (c === 10 || c === 13) continue; // line wrap
+      if ((c | 32) >= 97 && (c | 32) <= 122) { // a-z A-Z
+        if (!inWord) {
           w++;
-          if (q === '$') s--;
+          if (q === 36 /* $ */) s--;
+          inWord = true;
         }
-        j = i;
       } else {
         s++;
+        inWord = false;
       }
-      q = t;
+      q = c;
     }
-    let itz = `${f.length}.${s}.${w}`;
-    if (!d) {
-      return itz;
-    } else {
-      return itz === d;
-    }
+    const itz = `${f.length}.${s}.${w}`;
+    return d ? d.split('|').includes(itz) : itz;
   };
+
+  // tag -> { method: [name of the saved original, accepted signature(s) separated by `|`] }
+  const YT_ENGINE_METHODS = {
+    'ytd-app,yt-live-chat-app': {
+      created: ['created56', '0.21.12|0.30.19'],
+      onYtAction_: ['onYtAction57_', '1.10.6'],
+    },
+    'ytd-masthead': {
+      getStampContainer_: ['getStampContainer7409_', '1.28.10'],
+      createComponent_: ['createComponent7409_', '3.165.91'],
+      deferRenderStamperBinding_: ['deferRenderStamperBinding7409_', '4.21.15'],
+      flushRenderStamperComponentBindings_: ['flushRenderStamperComponentBindings7409_', '0.104.64'],
+      stampDomArray_: ['stampDomArray7409_', '6.388.236'],
+      stampDomArraySplices_: ['stampDomArraySplices7409_', '3.392.244'],
+    },
+    'yt-icon': {
+      handlePropertyChange: ['handlePropertyChange671', '0.187.126|0.150.103'],
+      determineIconSet: ['determineIconSet671', '4.77.47|4.58.35'],
+      switchToYtSysIconset: ['switchToYtSysIconset671', '4.245.139|4.216.114'],
+      useYtSysIconsetForMissingIcons: ['useYtSysIconsetForMissingIcons671', '4.88.49|4.65.35'],
+      renderIcon: ['renderIcon671', '2.299.195|2.276.178'],
+    },
+    'dom-if': {
+      __createAndInsertInstance: ['__createAndInsertInstance239', '1.96.46'],
+      __teardownInstance: ['__teardownInstance239', '0.72.41'],
+      __ensureTemplate: ['__ensureTemplate847', '0.87.40'],
+    },
+    'yt-formatted-string': {
+      setNodeStyle_: ['setNodeStyle17_', '2.207.112'],
+    },
+    'ytd-video-primary-info-renderer': {
+      fetchUpdatedMetadata: ['fetchUpdatedMetadata717', '1.45.21'],
+      scheduleInitialUpdatedMetadataRequest: ['scheduleInitialUpdatedMetadataRequest717', '0.44.25'],
+    },
+    'ytd-popup-container': {
+      handleOpenPopupAction: ['handleOpenPopupAction3868', '3.327.190'],
+    },
+  };
+
+  /**
+   * Tell in DevTools whether the hooks are applied and whether the hooked methods are changed by YouTube.
+   * Only the elements on the page are checked. The others are checked after the later page navigations.
+   */
+  const checkYtEngine = () => {
+    const pending = new Set(Object.keys(YT_ENGINE_METHODS));
+    let reported = false;
+    const check = () => {
+      const problems = [];
+      const functions = [];
+      let count = 0;
+      for (const tag of pending) {
+        const element = document.querySelector(tag);
+        const cProto = element && insp(element).constructor.prototype;
+        if (!cProto) continue;
+        pending.delete(tag);
+        const methods = YT_ENGINE_METHODS[tag];
+        for (const name in methods) {
+          const [saved, expected] = methods[name];
+          count++;
+          if (typeof cProto[name] !== 'function') {
+            problems.push(`${tag}.${name} is missing`);
+            continue;
+          }
+          const hooked = typeof cProto[saved] === 'function'; // false if the feature is disabled or not for this page
+          const f = hooked ? cProto[saved] : cProto[name];
+          if (!fnIntegrity(f, expected) && !`${f}`.includes('\n ')) { // indented = replaced by another userscript; YouTube's coding is minified
+            problems.push(`${tag}.${name} is changed${hooked ? '' : ' and not hooked'}; signature = ${fnIntegrity(f)}; expected = ${expected}`);
+            functions.push(f);
+          }
+        }
+      }
+      if (problems.length > 0) {
+        reportYtEngine(`${problems.length} of ${count} methods\n- ${problems.join('\n- ')}`, ...functions);
+      } else if (count > 0 && !reported) {
+        console.log(`[yt-js-engine-tamer] [signature] YouTube engine check - OK (${count} methods)${ytEngineVersions()}`);
+      }
+      if (count > 0) reported = true;
+      if (pending.size === 0) document.removeEventListener('yt-navigate-finish', checkLater, true);
+    };
+    let tid = 0;
+    const checkLater = () => {
+      if (tid) clearTimeout(tid);
+      tid = setTimeout(check, 8000);
+    };
+    if (!isChatRoomURL) document.addEventListener('yt-navigate-finish', checkLater, true);
+    checkLater();
+    setTimeout(() => {
+      // e.g. an adblocker scriptlet defines ytcfg.data_.EXPERIMENT_FLAGS before YouTube does -> scheduler.js: Uncaught TypeError ... 'web_emulated_idle_callback_delay'
+      if (!(win.ytglobal || 0).schedulerInstanceInstance_ && document.querySelector('script[src*="/scheduler.js"]')) {
+        console.warn('[yt-js-engine-tamer] YouTube scheduler is not created. scheduler.start fix is not applied. See the error of scheduler.js in the console.');
+      }
+    }, 8000);
+  };
+
+  promiseForCustomYtElementsReady.then(checkYtEngine);
 
   const getZqOu = (_yt_player) => {
 
@@ -9536,368 +9666,191 @@
 
         if (!schedulerInstanceInstance_) return;
 
-        let checkOK = +(typeof schedulerInstanceInstance_.start === 'function' && !schedulerInstanceInstance_.start993 && !schedulerInstanceInstance_.stop && !schedulerInstanceInstance_.cancel && !schedulerInstanceInstance_.terminate && !schedulerInstanceInstance_.interupt);
-        if (checkOK) {
-          const fi = fnIntegrity(schedulerInstanceInstance_.start);
-          if (fi === "0.100.65") {
-            checkOK |= 2;
-          }
-        } else {
-          console.error("FIX_schedulerInstanceInstance signature changed");
-        }
-        if (checkOK === 1) {
-          assertor(() => fnIntegrity(schedulerInstanceInstance_.start, '0.100.65'));
-        }
-        if (checkOK === 3 && false) {
+        // patch the prototype so that the hook is still effective after yt.scheduler.instance.dispose()
+        const instProto = Reflect.getPrototypeOf(schedulerInstanceInstance_);
+        const target = instProto && objectHasOwn(instProto, 'start') && !objectHasOwn(schedulerInstanceInstance_, 'start') ? instProto : schedulerInstanceInstance_;
+        const start = target.start;
 
-          let cmPr = new PromiseExternal();
+        if (target.start993 || target.stop || target.cancel || target.terminate || target.interupt) {
+          // hooked already, or another scheduler class (e.g. /embed/ has its own scheduler with `stop`)
+          console.debug('[yt-js-engine-tamer] scheduler.start fix is not for this page');
+        } else if (typeof start !== 'function' || start.length !== 0) {
+          reportYtEngine(`scheduler.start is not hooked; signature = ${typeof start === 'function' ? fnIntegrity(start) : typeof start}`, start);
+        } else {
+          // just warning. The hook does not depend on the exact coding
+          if (!fnIntegrity(start, '0.100.65')) reportYtEngine(`scheduler.start; signature = ${fnIntegrity(start)}; expected = 0.100.65`, start);
+
+          /*
+
+            // 0.100.65 @ 2026.12.30
+
+            f.start = function() {
+              this.H = !1;
+              if (this.h === 0)
+                  switch (this.B = O(this),
+                  this.B) {
+                  case 1:
+                      var a = this.T;
+                      this.h = this.N ? window.requestIdleCallback(a, {
+                          timeout: 3E3
+                      }) : window.setTimeout(a, ja);
+                      break;
+                  case 2:
+                      this.h = window.setTimeout(this.W, this.X);
+                      break;
+                  case 3:
+                      this.h = window.requestAnimationFrame(this.U);
+                      break;
+                  case 4:
+                      this.h = window.setTimeout(this.R, 0);
+                      break;
+                  case 5:
+                      this.h = window.setTimeout(this.V, F)
+                  }
+            }
+
+            The property names are different in every build, and there are other number properties with similar values
+            (e.g. timeout this.X, priority threshold this.o). Do NOT guess the schedule type or the timer id from property access.
+
+            - schedule type: known by which window function is called. YouTube's own type (this.B) is never changed,
+              because YouTube uses it to cancel the timer and to decide whether to reschedule.
+            - timer id: the property which was empty and then has exactly the value returned by that window function.
+
+          */
+
           const cm = document.createComment('0');
           const cmObs = new MutationObserver(() => {
             postMessage(true);
-            cmPr.resolve();
-            cmPr = new PromiseExternal();
           });
-          cmObs.observe(cm, { characterData: true })
+          cmObs.observe(cm, { characterData: true });
 
-          let web_emulated_idle_callback_delay_val = null;
-
-          const getRenderIdleCallbackMs = () => {
-            if (typeof web_emulated_idle_callback_delay_val === 'number') return web_emulated_idle_callback_delay_val;
-            const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
-            const delay = (config.EXPERIMENT_FLAGS || 0).web_emulated_idle_callback_delay || (config.EXPERIMENTS_FORCED_FLAGS || 0).web_emulated_idle_callback_delay;
-            if (typeof delay === 'number') web_emulated_idle_callback_delay_val = delay;
-            return web_emulated_idle_callback_delay_val;
-          }
-          let isDelayRenderFn_firstCheck = true;
-          let isDelayRenderFn_key = null;
-
-          const isDelayRenderFn = (f) => {
-            if (!isDelayRenderFn_firstCheck) return (typeof ytglobal === 'undefined' ? false : ((ytglobal || 0).schedulerInstanceInstance_ || 0)[isDelayRenderFn_key] === f);
-            isDelayRenderFn_firstCheck = false;
-            if (typeof ytglobal === 'undefined') return false;
-            const globalInstance = ((ytglobal || 0).schedulerInstanceInstance_ || 0);
-            if (!globalInstance) return false;
-            for (const entry of Object.entries(Object.getOwnPropertyDescriptors(globalInstance))) {
-              if (entry[1].value === f && entry[1].enumerable && entry[1].writable && entry[1].configurable) {
-                isDelayRenderFn_key = entry[0]
-                console.log('[yt-js-engine-tamer] web_emulated_idle_callback fix applied');
-                return true;
-              }
+          let idleDelay = -1;
+          // see `web_emulated_idle_callback_delay` in scheduler.js
+          const getIdleDelay = () => {
+            if (idleDelay < 0) {
+              const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
+              const delay = (config.EXPERIMENT_FLAGS || 0).web_emulated_idle_callback_delay;
+              idleDelay = delay === undefined ? 300 : (+delay || 0);
             }
-            return false;
-          }
-
-          schedulerInstanceInstance_.start993 = schedulerInstanceInstance_.start;
-          // console.log("schedulerInstanceInstance_.start", schedulerInstanceInstance_.start);
-
-          let requestingFn = null;
-          let requestingArgs = null;
-          let timeSchedulePropKK = '';
-          let timerIdPropGG = '';
-
-           let timeScheduleBitFlag = 0;
-
-          const f = function () {
-            if (timeScheduleBitFlag > 0) {
-              requestingFn = this.fn;
-              requestingArgs = [...arguments];
-              return 536870912 | timeScheduleBitFlag;
-            } else {
-              console.error("time scheduler call fired without mode selection");
-              throw new Error("time scheduler call fired without mode selection");
-            }
+            return idleDelay;
           };
 
-          const fakeFns = [
-            f.bind({ fn: requestAnimationFrame }),
-            f.bind({ fn: setInterval }),
-            f.bind({ fn: setTimeout }),
-            f.bind({ fn: requestIdleCallback })
-          ];
+          const TIMER_TOKEN = -0.8125; // never be a real timer id
+          const TYPE_TIMEOUT = 1;
+          const TYPE_RAF = 2;
+          const TYPE_IDLE = 3;
+
+          let timerIdKey = '';
+          let capturing = false;
+          let capturedType = 0;
+          let capturedFn = null;
+          let capturedArg = undefined;
+          let nativeId = undefined;
+          let setTimeout0, requestAnimationFrame0, requestIdleCallback0;
+
+          const callNative = (type, fn, arg) => reflectApply(type === TYPE_TIMEOUT ? setTimeout0 : type === TYPE_RAF ? requestAnimationFrame0 : requestIdleCallback0, window, [fn, arg]);
+
+          const capture = (type, fn, arg) => {
+            if (!timerIdKey || capturedType !== 0) return (nativeId = callNative(type, fn, arg)); // learning, or more than one call
+            capturedType = type;
+            capturedFn = fn;
+            capturedArg = arg;
+            return TIMER_TOKEN;
+          };
+          const setTimeoutFake = function (fn, arg) { return capture(TYPE_TIMEOUT, fn, arg); };
+          const requestAnimationFrameFake = function (fn) { return capture(TYPE_RAF, fn, undefined); };
+          const requestIdleCallbackFake = function (fn, arg) { return capture(TYPE_IDLE, fn, arg); };
+
+          const findKeys = (inst, value) => Object.keys(inst).filter(key => inst[key] === value);
+
+          const unhook = (reason) => {
+            target.start = start;
+            reportYtEngine(`scheduler.start is unhooked; ${reason}; signature = ${fnIntegrity(start)}`, start);
+          };
 
           let mzt = 0;
 
-          const mkFns = new Array(4);
+          /**
+           * The callback will be invoked only if its timer is not cancelled or replaced by YouTube.
+           * @returns {any} timer id. It must be accepted by YouTube's cancellation (window.clearTimeout, window.cancelIdleCallback, etc)
+           */
+          const schedule = (inst, type, fn, arg) => {
+            if (type === TYPE_RAF) return baseRAF(fn);
+            const isTimeout = type === TYPE_TIMEOUT;
+            const delay = isTimeout ? (+arg || 0) : 0;
+            if (isTimeout && delay > 0 && delay !== getIdleDelay()) return callNative(type, fn, arg); // setTimeout(fn, delay)
 
-          /*
-            case 1:
-                var a = this.K;
-                this.g = this.I ? window.requestIdleCallback(a, {
-                    timeout: 3E3
-                }) : window.setTimeout(a, ma);
-                break;
-            case 2:
-                this.g = window.setTimeout(this.M, this.N);
-                break;
-            case 3:
-                this.g = window.requestAnimationFrame(this.L);
-                break;
-            case 4:
-                this.g = window.setTimeout(this.J, 0)
+            let id;
+            const run = () => {
+              const fn_ = fn, inst_ = inst;
+              fn = inst = null;
+              if (fn_ !== null && inst_[timerIdKey] === id) fn_();
+            };
+            if (isTimeout && delay <= 0) {
+              // setTimeout(fn, 0)
+              mzt = (mzt & 1073741823) + 1;
+              id = -mzt; // clearTimeout(id) does nothing
+              (FIX_schedulerInstanceInstance & 4) ? nextBrowserTick_(run) : Promise.resolve().then(run);
+            } else {
+              // requestIdleCallback or its emulation: run it soon, with the native timer as fallback
+              cm.data = (cm.data & 7) + 1;
+              resolveRenderingList.push(run);
+              id = isTimeout ? callNative(type, run, 300.0078125) : requestIdleCallback(run, { timeout: 300.0078125 });
             }
-  
-          */
-          /*
+            return id;
+          };
 
-            // 0.100.65 @ 2026.10.08
+          target.start993 = start;
+          target.start = function () {
+            if (capturing) return;
+            if (timerIdKey && this[timerIdKey]) return reflectApply(start, this, []); // already scheduled. YouTube will not schedule again
 
-            f.start = function() {
-              this.F = !1;
-              if (this.h === 0)
-                  switch (this.o = L(this),
-                  this.o) {
-                  case 1:
-                      var a = this.N;
-                      this.h = this.K ? window.requestIdleCallback(a, {
-                          timeout: 3E3
-                      }) : window.setTimeout(a, ha);
-                      break;
-                  case 2:
-                      this.h = window.setTimeout(this.R, this.S);
-                      break;
-                  case 3:
-                      this.h = window.requestAnimationFrame(this.O);
-                      break;
-                  case 4:
-                      this.h = window.setTimeout(this.M, 0);
-                      break;
-                  case 5:
-                      this.h = window.setTimeout(this.P, D)
-                  }
+            setTimeout0 = window.setTimeout;
+            requestAnimationFrame0 = window.requestAnimationFrame;
+            requestIdleCallback0 = window.requestIdleCallback;
+            nativeId = undefined;
+            const before = timerIdKey ? null : { ...this };
+            capturing = true;
+            try {
+              window.setTimeout = setTimeoutFake;
+              window.requestAnimationFrame = requestAnimationFrameFake;
+              if (requestIdleCallback0) window.requestIdleCallback = requestIdleCallbackFake;
+              reflectApply(start, this, []);
+            } finally {
+              window.setTimeout = setTimeout0;
+              window.requestAnimationFrame = requestAnimationFrame0;
+              if (requestIdleCallback0) window.requestIdleCallback = requestIdleCallback0;
+              capturing = false;
             }
-          */
-          let flag057 = false;
-          const FLAG_OFF = false;
-          let timeScheduleMode = null;
-          const vt = `${schedulerInstanceInstance_.start993}`;
-          const startFnHandler = {
-            get(target, prop, receiver) {
-              if (prop === '$$12377$$') return true;
-              if (prop === '$$12378$$') return target;
-              const value = target[prop];
-              if (timeScheduleMode === false) {
-                const b = timeSchedulePropKK ?
-                  (prop === timeSchedulePropKK && value >= 1 && value <= 4) :
-                  (typeof value === "number" && value >= 1 && value <= 4 && typeof prop === "string" && prop.length <= 3 && vt.includes(`this.${prop}`));
-                if (b) {
-                  timeScheduleMode = value;
-                  timeScheduleBitFlag = 1 << value;
-                  timeSchedulePropKK = prop;
-                }
+
+            if (!timerIdKey) {
+              if (nativeId === undefined) return; // nothing to schedule
+              // scheduled natively. If other properties happen to have the same value, find it next time
+              const keys = findKeys(this, nativeId).filter(key => !before[key]); // the timer id was 0
+              if (keys.length === 1) {
+                timerIdKey = keys[0];
+                console.log('[yt-js-engine-tamer] scheduler.start fix applied');
+              } else if (keys.length === 0) {
+                unhook('timer id is not found');
               }
+              return;
+            }
 
-              // console.log('get',prop)
-              return value;
-            },
-            set(target, prop, value, receiver) {
-              // console.log('set', prop, value)
-              if (value !== 536870912 + timeScheduleBitFlag) {
-                target[prop] = value;
-                return true;
-              }
-              const timeSchedulePropK = timeSchedulePropKK;
-              const tSchMode = target[timeSchedulePropK] === timeScheduleMode ? (timeScheduleMode || 0) : 0;
-              const tBitFlag = 1 << tSchMode;
-              timeScheduleMode = null;
+            const type = capturedType, fn = capturedFn, arg = capturedArg;
+            if (type === 0) return; // nothing to schedule
+            capturedType = 0;
+            capturedFn = capturedArg = null;
 
-              if (!tSchMode || timeScheduleBitFlag !== tBitFlag ||
-                (
-                  timerIdPropGG
-                    ? (prop !== timerIdPropGG)
-                    : (typeof prop !== "string" || prop.length > 3 || !vt.includes(`this.${prop}`))
-                )
-              ) {
-                console.error("invalid timerId setter call");
-                throw new Error("invalid timerId setter call");
-              }
-
-              const timerIdProp = prop;
-
-              if (tSchMode <= 0 || tSchMode > 5) {
-                console.error("invalid timer schedule type");
-                throw new Error("invalid timer schedule type");
-              }
-
-              timerIdPropGG = timerIdProp;
-
-              if (FLAG_OFF) {
-
-                if (requestingFn === requestIdleCallback) {
-                  // console.log(12391, requestingArgs);
-
-                  target[timeSchedulePropK] = 1;
-                  target[timerIdProp] = requestIdleCallback(requestingArgs[0], requestingArgs[1]);
-                } else if (requestingFn === setTimeout) {
-                  // console.log(12392, requestingArgs);
-
-                  target[timeSchedulePropK] = 2;
-                  target[timerIdProp] = setTimeout(requestingArgs[0], requestingArgs[1] || 0);
-                } else if (requestingFn === requestAnimationFrame) {
-                  // console.log(12393, requestingArgs);
-
-                  target[timeSchedulePropK] = 3;
-                  target[timerIdProp] = requestAnimationFrame(requestingArgs[0]);
-                } else {
-                  console.error("invalid timer schedule call");
-                  target[timeSchedulePropK] = 2;
-                  target[timerIdProp] = setTimeout(() => { }, 0);
-                }
-              } else {
-
-                //  console.log(3991, requestingFn, requestingArgs[0], requestingArgs[1])
-                // if (schedulerTypeSelection && schedulerTypeSelection >= 1 && schedulerTypeSelection <= 4 && timerIdProp) {
-                //   schedulerInstancePropOfTimerType = _fnSelectorProp || '';
-                //   schedulerInstancePropOfTimerId = timerIdProp || '';
-                // }
-
-                if (tSchMode === 1 && (requestingFn === requestIdleCallback || requestingFn === setTimeout)) { // setTimeout(requestIdleCallback)
-                  // often
-                  if (requestingFn === requestIdleCallback && (requestingArgs[0] || 0).name === "bound " && (requestingArgs[1] || 0).timeout === 3000 && isDelayRenderFn(requestingArgs[0])) {
-                    cm.data = (cm.data & 7) + 1;
-                    let renderFn = requestingArgs[0];
-                    let rd;
-                    let target_ = target;
-                    const resolveRendering_ = () => {
-                      if (target_[timerIdProp] !== rd) {
-                        target_ = renderFn = null;
-                        return;
-                      }
-                      const renderFn_ = renderFn;
-                      if (renderFn_) {
-                        target_ = renderFn = null;
-                        renderFn_();
-                      }
-                    };
-                    resolveRenderingList.push(resolveRendering_);
-                    target[timeSchedulePropK] = 1;
-                    target[timerIdProp] = rd = requestIdleCallback(resolveRendering_, { timeout: 300.0078125 });
-
-                    // cm.data = (cm.data & 7) + 1;
-                    // target[timerIdProp] = Math.random();
-
-                  } else if (requestingFn === setTimeout && (requestingArgs[0] || 0).name === "bound " && (requestingArgs[1] === getRenderIdleCallbackMs()) && isDelayRenderFn(requestingArgs[0])) {
-
-                    cm.data = (cm.data & 7) + 1;
-                    let renderFn = requestingArgs[0];
-                    let rd;
-                    let target_ = target;
-                    const resolveRendering_ = () => {
-                      if (target_[timerIdProp] !== rd) {
-                        target_ = renderFn = null;
-                        return;
-                      }
-                      const renderFn_ = renderFn;
-                      if (renderFn_) {
-                        target_ = renderFn = null;
-                        renderFn_();
-                      }
-                    };
-                    resolveRenderingList.push(resolveRendering_);
-                    target[timeSchedulePropK] = 2;
-                    target[timerIdProp] = rd = reflectApply(mkFns[2], window, [resolveRendering_, 300.0078125]);
-
-
-                  } else {
-                    if (!flag057) {
-                      flag057 = true;
-                      console.warn("unexpected scheduler function found", requestingArgs);
-                    }
-                    if (requestingFn === requestIdleCallback) {
-                      target[timeSchedulePropK] = 1;
-                      target[timerIdProp] = reflectApply(requestIdleCallback, window, requestingArgs);
-                    } else {
-                      target[timeSchedulePropK] = 2;
-                      target[timerIdProp] = reflectApply(mkFns[2], window, requestingArgs);
-                    }
-                  }
-                } else if (requestingFn === requestAnimationFrame) { // rAF(fn)
-
-                  if (tSchMode !== 3) console.warn("schedulerTypeSelection != 3", tSchMode);
-
-                  target[timeSchedulePropK] = 3;
-                  target[timerIdProp] = reflectApply(baseRAF, window, requestingArgs);
-
-                } else if (requestingFn === setTimeout) {
-                  const arg1 = +requestingArgs[1] || 0;
-                  if (!arg1) {
-                    // setTimeout(fn, 0)
-                    if (tSchMode !== 4) console.warn("schedulerTypeSelection != 4", tSchMode);
-                    // often
-
-                    let f = requestingArgs[0];
-                    const tir = mzt = (mzt & 1073741823) + 1;
-                    let target_ = target;
-                    const g = () => {
-                      if (target_[timerIdProp] === -tir) f();
-                      f = null;
-                      target_ = null;
-                    };
-                    (FIX_schedulerInstanceInstance & 4) ? nextBrowserTick_(g) : Promise.resolve().then(g);
-                    target[timeSchedulePropK] = 2;
-                    target[timerIdProp] = -tir;
-                  } else {
-                    // setTimeout(fn, delay)
-
-                    if (tSchMode !== 1 && tSchMode !== 2 && tSchMode !== 5) console.warn("schedulerTypeSelection !=1 && !=2 && !=5", tSchMode);
-                    // rare
-                    target[timeSchedulePropK] = 2;
-                    target[timerIdProp] = reflectApply(mkFns[2], window, requestingArgs);
-                  }
-                } else {
-                  console.error("invalid timer schedule call");
-
-                  let f = () => { };
-                  const tir = mzt = (mzt & 1073741823) + 1;
-                  let target_ = target;
-                  const g = () => {
-                    if (target_[timerIdProp] === -tir) f();
-                    f = null;
-                    target_ = null;
-                  };
-                  Promise.resolve().then(g);
-                  target[timeSchedulePropK] = 2;
-                  target[timerIdProp] = -tir;
-
-                }
-              }
-
-              return true;
+            if (this[timerIdKey] === TIMER_TOKEN) {
+              this[timerIdKey] = schedule(this, type, fn, arg);
+            } else {
+              const id = callNative(type, fn, arg);
+              for (const key of findKeys(this, TIMER_TOKEN)) this[key] = id;
+              unhook('timer id is moved');
             }
           };
 
-          let startBusy = false;
-          schedulerInstanceInstance_.start = function () {
-            if (startBusy) return;
-            let err = null;
-            const tThis = this['$$12378$$'] || this;
-            try {
-              startBusy = true;
-              mkFns[0] = window.requestAnimationFrame;
-              mkFns[1] = window.setInterval;
-              mkFns[2] = window.setTimeout;
-              mkFns[3] = window.requestIdleCallback;
-              window.requestAnimationFrame = fakeFns[0];
-              window.setInterval = fakeFns[1];
-              window.setTimeout = fakeFns[2];
-              window.requestIdleCallback = fakeFns[3];
-              timeScheduleMode = false;
-              timeScheduleBitFlag = 0;
-              reflectApply(tThis.start993, new Proxy(tThis, startFnHandler), []);
-            } catch (e) {
-              err = e;
-            } finally {
-              timeScheduleBitFlag = 0;
-              timeScheduleMode = null;
-              window.requestAnimationFrame = mkFns[0];
-              window.setInterval = mkFns[1];
-              window.setTimeout = mkFns[2];
-              window.requestIdleCallback = mkFns[3];
-              startBusy = false;
-            }
-            if (err) throw err;
-          }
-
-          schedulerInstanceInstance_.start.toString = schedulerInstanceInstance_.start993.toString.bind(schedulerInstanceInstance_.start993);
+          target.start.toString = start.toString.bind(start);
 
         }
       })();
@@ -10334,128 +10287,76 @@
       if (typeof gk !== 'function') return;
       const gkp = gk.prototype;
 
+      /*
+
+        // e03ac44d @ 2026.12.30 - the executor is no longer a method
+
+        g.Zu = function(a, b, c) {
+            g.io.call(this);
+            this.B = a;
+            this.jl = b || 0;
+            this.C = c;
+            this.D = () => bra(this)
+        }
+        bra = function(a) {
+            a.A = 0;
+            a.B && a.B.call(a.C)
+        }
+
+      */
+
+      // Find the properties by their values in a dummy timer. Property names are different in every build.
       const extractKeysZqQu = () => {
-
-
-        let _keyeC = '';
-        try {
-          reflectApply(gkp.stop, new Proxy({
-            isActive: () => { }
-          }, {
-            set(target, prop, value) {
-              if (value === 0) _keyeC = prop;
-              return true;
-            }
-          }), []);
-        } catch (e) { }
-        if (!_keyeC) return;
-        const keyeC = _keyeC;
-
-        let keyC = ''; // this.C = this.ST.bind(this)
-        let keyhj = ''; // 1000ms
-        const gkp_start_vt = `${gkp.start}`; // check this.XXX to avoid function call/apply inject
-        if (!gkp_start_vt.includes("this.")) {
-          console.error("gkp.start function mismatched");
-          return;
+        const fn = () => { };
+        const obj = {};
+        const ms = 86400000.5;
+        const keys = { keyeC: '', keyC: '', keyhj: '', keyST: '', keyj: '', keyB: '', keyxa: '' };
+        const dummy = new gk(fn, ms, obj);
+        for (const k of Object.keys(dummy)) {
+          const v = dummy[k];
+          if (v === fn) keys.keyj = k;
+          else if (v === obj) keys.keyB = k;
+          else if (v === ms) keys.keyhj = k;
+          else if (typeof v === 'function') keys.keyC = keys.keyC ? '?' : k;
         }
-        try {
-          reflectApply(gkp.start, new Proxy({
-            stop: () => { },
-            [keyeC]: 0,
-          }, {
-            get(target, prop) {
-              if (objectHasOwn(target, prop)) return target[prop];
-              if (prop.length <= 3 && gkp_start_vt.includes(`this.${prop}`)) {
-                if (!keyC) {
-                  keyC = prop;
-                  return null; // throw error
-                }
-                else if (!keyhj) {
-                  keyhj = prop;
-                }
-              } else {
-                console.error("gkp.start - other call", prop);
-              }
-
-            }
-          }), [void 0]);
-        } catch (e) {
-          if (!keyC || !keyhj) {
-            console.error("gkp.start - keyC / keyhj invalid");
-            console.log(e)
-          }
+        const before = { ...dummy };
+        dummy.start();
+        const active = dummy.isActive();
+        for (const k of Object.keys(dummy)) {
+          if (typeof dummy[k] === 'number' && dummy[k] !== before[k]) keys.keyeC = keys.keyeC ? '?' : k;
         }
+        dummy.stop();
+        if (active !== true || dummy.isActive() !== false || dummy[keys.keyeC] !== 0) keys.keyeC = '';
 
-        if (!keyC || !keyhj) return;
-        let keyST = '';
-        let keyj = '';
-        let keyB = '';
-        let keyxa = '';
-
-        const possibleKs = new Set();
-
-        const gkpKeys = Reflect.ownKeys(gkp);
-
-        for(const k of gkpKeys) {
-          const v = (Object.getOwnPropertyDescriptor(gkp, k) || 0).value;
-          if (k === 'stop' || k === 'start' || k === 'isActive' || k === 'constructor' || k === keyeC || k === keyC || k === keyhj) {
-            continue;
-          }
-          if (typeof v === 'function') {
-            const vt = `${v}`;
-            if (vt.includes("this.")) {
-              const m = /this\.(\w+)\.call\(this\.(\w+)\)/.exec(vt);
-              if (m) {
-                keyST = k;
-                keyj = m[1];
-                keyB = m[2];
-              } else {
-                possibleKs.add(k);
-              }
-            }
-          }
+        for (const k of Object.getOwnPropertyNames(gkp)) {
+          if (k === 'stop' || k === 'start' || k === 'isActive' || k === 'constructor' || typeof gkp[k] !== 'function') continue;
+          const vt = `${gkp[k]}`;
+          if (vt.includes(`this.${keys.keyj}.call(this.${keys.keyB})`)) keys.keyST = k;
+          else if (vt.includes(`delete this.${keys.keyj}`)) keys.keyxa = k;
         }
+        return keys;
+      };
 
-        if (!keyST || !keyj || !keyB) return;
-
-        for (const k of possibleKs) {
-          if (k === keyST || k === keyj || k === keyB) {
-            continue;
-          }
-          const v = gkp[k];
-          if (typeof v === 'function') {
-
-            const vt = `${v}`;
-            if (vt.includes("this.")) {
-
-              if (vt.includes(`this.stop();delete this.${keyj};delete this.${keyB}`)) {
-                keyxa = k;
-              }
-            }
-
-          }
-        }
-
-        return [keyeC, keyC, keyhj, keyST, keyj, keyB, keyxa];
-
+      let keys = null;
+      try {
+        keys = extractKeysZqQu();
+      } catch (e) {
+        console.warn(e);
       }
 
-      const keys = extractKeysZqQu();
-      if (!keys || !keys.length) {
-        console.error("yt engine changed 0xDA30");
-        return;
-      }
+      // [timerId, binded executorFn, 1000ms, executorFn, dataJ, objectB, disposeFn]
+      const { keyeC, keyC, keyhj, keyST, keyj, keyB, keyxa } = keys || {};
 
-      const [keyeC, keyC, keyhj, keyST, keyj, keyB, keyxa] = keys; // [timerId, binded executorFn, 1000ms, executorFn, dataJ, objectB, disposeFn]
-
-      if (!keyeC || !keyC || !keyhj || !keyST || !keyj || !keyB || !keyxa) {
-        console.error("yt engine changed 0xDA31");
+      // keyST and keyxa are optional
+      if (!keyeC || !keyC || !keyhj || !keyj || !keyB || keyeC === '?' || keyC === '?') {
+        reportYtEngine(`0xDA30: player timer g.${k} is not hooked; ${JSON.stringify(keys)}`, gk, gkp.start, gkp.stop);
         return;
       }
 
       let disposeKeys = null;
 
-      gkp[keyxa] = function () {
+      const dispose = keyxa ? gkp[keyxa] : null;
+      if (dispose) gkp[keyxa] = function () {
         // dispose
         if (!disposeKeys) {
           disposeKeys = Object.getOwnPropertyNames(this).filter(key => {
@@ -10468,30 +10369,30 @@
         }
         for (const key of disposeKeys) {
           const v = this[key];
-          if ((v || 0).length >= 1) v.length = 0; // function (){if(this.fn)for(;this.fn.length;)this.fn.shift()()}
+          if ((v || 0).length >= 1) return reflectApply(dispose, this, []); // dispose callbacks: function (){if(this.fn)for(;this.fn.length;)this.fn.shift()()}
         }
-        if (this[keyeC] > 0) this.stop();
+        if (this[keyeC]) this.stop();
         this[keyj] = null;
         this[keyB] = null;
       };
 
       gkp.start = function (a) {
-        if (this[keyeC] > 0) this.stop();
+        if (this[keyeC]) this.stop();
         const delay = void 0 !== a ? a : this[keyhj];
-        this[keyeC] = window.setTimeout(this[keyC], delay);
+        this[keyeC] = delay > 2147483647 ? -1 : window.setTimeout(this[keyC], delay || 0); // -1: never fire (same as YouTube)
       };
       gkp.stop = function () {
-        if (this[keyeC] > 0) {
+        if (this[keyeC]) {
           window.clearTimeout(this[keyeC]);
           this[keyeC] = 0;
         }
       };
 
       gkp.isActive = function () {
-        return this[keyeC] > 0;
+        return !!this[keyeC];
       };
 
-      gkp[keyST] = function () {
+      if (keyST) gkp[keyST] = function () {
         this.stop(); // this[keyeC] = 0;
         const fn = this[keyj];
         const obj = this[keyB];
