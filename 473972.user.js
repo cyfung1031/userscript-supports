@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.14
+// @version     0.43.15
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -409,6 +409,41 @@
   };
 
   const isChatRoomURL = location.pathname.startsWith('/live_chat');
+
+  // In the chat frame, YouTube loads scheduler.js before setting EXPERIMENT_FLAGS.
+  // If an adblocker scriptlet has trapped EXPERIMENT_FLAGS (key exists but no value yet), scheduler.js throws an error and no scheduler is created.
+  // The scriptlet can be executed at any time before scheduler.js, and it cannot work if a value is given before its execution.
+  // Therefore the empty object is given only when scheduler.js reads the config. YouTube will replace it with the actual flags later.
+  if (isChatRoomURL) {
+    const hookConfig = () => {
+      if (document.readyState === 'loading' && !document.querySelector('script[src*="/scheduler.js"]')) return;
+      configObserver.disconnect();
+      const isYtConfig = !!(window.yt || 0).config_;
+      const owner = isYtConfig ? window.yt : window.ytcfg;
+      const key = isYtConfig ? 'config_' : 'data_';
+      const pd = owner ? Object.getOwnPropertyDescriptor(owner, key) : null;
+      if (!pd || !pd.configurable) return;
+      const restore = () => Object.defineProperty(owner, key, pd);
+      const cfg = owner[key];
+      Object.defineProperty(owner, key, {
+        get() {
+          if (((document.currentScript || 0).src || '').includes('/scheduler.js')) {
+            restore();
+            if (cfg && 'EXPERIMENT_FLAGS' in cfg && !cfg.EXPERIMENT_FLAGS) cfg.EXPERIMENT_FLAGS = {};
+          }
+          return cfg;
+        },
+        set(nv) {
+          restore();
+          owner[key] = nv;
+        },
+        configurable: true,
+        enumerable: true
+      });
+    };
+    const configObserver = new MutationObserver(hookConfig);
+    configObserver.observe(document, { childList: true, subtree: true });
+  }
 
 
   const TRANSLATE_DEBUG = false;
