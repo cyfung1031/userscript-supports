@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.17
+// @version     0.43.18
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -174,8 +174,11 @@
   const FIX_LAST_HOST_ELEMENT_LEAKAGE = true; // the last created element of every component (with its whole DOM tree) was kept by the prototype of the component
   const FIX_STAMPER_CACHE_LEAKAGE = true; // the removed lists were kept by the global cache of the stamper
   const FIX_DOM_REPEAT_TEMPLATE_LEAKAGE = true; // the first dom-repeat of every template (with its whole DOM tree) was kept by the cached class of the template
+  const FIX_PLAYER_ANNOTATION_LEAKAGE = true; // the player kept the annotations (channel watermark and cards, with the video data) of every video watched
+  const FIX_LAZY_LIST_SCROLL_LEAKAGE = true; // the removed lists (with the whole DOM tree) were kept until the next scroll of the page
   const FIX_UNLOAD_CALLBACK_LEAKAGE = true; // every ad component (with its whole DOM tree) was kept by the callbacks for page unload
   const FIX_VISIBILITY_HANDLERS_LEAKAGE = true; // the removed elements were kept by the visibility observer if they had never been visible
+  const HISTORY_CACHE_MAX_PAGES = 10; // YouTube keeps the full responses of the last 100 pages for the back button. The older pages are requested again. (0 = no change)
   const SHARE_COMPONENT_ACCESSORS = true; // YouTube defines the same getters & setters (up to ~140) for every single element. Use one set for each component.
 
   // ----------------------------- POPUP UNIQUE ID ISSUE -----------------------------
@@ -2382,6 +2385,46 @@
     let unloadCallbackHost = null;
     const weakUnloadCallbacks = new WeakSet();
 
+    const lazyListScrollKeys = new WeakMap();
+
+    const fixLazyListScroll = (cProto) => {
+      // YouTube: deepLazyListObserver_() { ... this.renderElementsOutsideVisibleArea_ = new Mv(2, "eocs"), D5d(window, "scroll", () => this.renderDeferredElements()) }
+      // cancelPendingTasks_() sets renderElementsOutsideVisibleArea_ to null, then the "once" listener has nothing to do. But it is not removed.
+      const { deepLazyListObserver_, cancelPendingTasks_ } = cProto;
+      cProto.deepLazyListObserver_ = function () {
+        const counter = window.ytEventsEventsCounter;
+        const before = (counter || 0).count;
+        const pending = this.renderElementsOutsideVisibleArea_;
+        const r = reflectApply(deepLazyListObserver_, this, arguments);
+        if (before >= 0 && !pending && this.renderElementsOutsideVisibleArea_) {
+          const listeners = window.ytEventsEventsListeners || 0;
+          for (let i = before + 1; i <= counter.count; i++) {
+            const entry = listeners[i];
+            if (entry && entry[0] === window && entry[1] === 'scroll') {
+              lazyListScrollKeys.set(this, i);
+              break;
+            }
+          }
+        }
+        return r;
+      };
+      cProto.cancelPendingTasks_ = function () {
+        const r = reflectApply(cancelPendingTasks_, this, arguments);
+        const key = lazyListScrollKeys.get(this);
+        if (key && !this.renderElementsOutsideVisibleArea_) {
+          lazyListScrollKeys.delete(this);
+          const listeners = window.ytEventsEventsListeners || 0;
+          const entry = listeners[key];
+          if (entry) {
+            // [target, type, handler, wrapped handler, options]
+            window.removeEventListener('scroll', entry[3], !!(entry[4] || 0).capture);
+            delete listeners[key];
+          }
+        }
+        return r;
+      };
+    };
+
     const fixUnloadPlugins = (plugins) => {
       // YouTube: ready() { Q8Y(() => { this.isAttached && ... }) }; Q8Y -> plugins.push({ document_disposed: { callback } })
       // It is never uninstalled. Let the component own its callback.
@@ -2523,6 +2566,8 @@
         const is = (Object.getOwnPropertyDescriptor(cProto, 'is') || 0).value; // the getter of some prototypes throws error
         if (typeof is === 'string' && is.includes('-ad-') && typeof cProto.ready === 'function') fixUnloadCallback(cProto);
       }
+
+      if (FIX_LAZY_LIST_SCROLL_LEAKAGE && typeof cProto.deepLazyListObserver_ === 'function' && typeof cProto.cancelPendingTasks_ === 'function') fixLazyListScroll(cProto);
 
       if (FIX_VISIBILITY_HANDLERS_LEAKAGE && typeof cProto.configureVisibilityObserver_ === 'function') fixVisibilityHandlers(cProto);
 
@@ -5999,6 +6044,25 @@
         return true;
       }
     }).obtain();
+  }
+
+  if (HISTORY_CACHE_MAX_PAGES > 0 && !isChatRoomURL) {
+    // YouTube: constructor(...g) { super(...g); this.historyEntryTime = 0; this.historySnapshotCache = this.createHistoryCache() }
+    Object.defineProperty(Object.prototype, 'historySnapshotCache', {
+      get() {
+        return undefined;
+      },
+      set(nv) {
+        Object.defineProperty(this, 'historySnapshotCache', { value: nv, writable: true, enumerable: true, configurable: true });
+        if (nv && nv.maxSize > HISTORY_CACHE_MAX_PAGES && nv.timeToDataCache instanceof Map) {
+          delete Object.prototype.historySnapshotCache;
+          nv.maxSize = HISTORY_CACHE_MAX_PAGES + 1; // the current page is also saved when the user goes back
+          console.log(`[yt-js-engine-tamer] historySnapshotCache.maxSize = ${HISTORY_CACHE_MAX_PAGES}`);
+        }
+      },
+      enumerable: false,
+      configurable: true
+    });
   }
 
   FIX_DOM_REPEAT_TEMPLATE_LEAKAGE && whenCEDefined('dom-repeat').then(() => {
@@ -10589,6 +10653,79 @@
 
       }
 
+    })();
+
+    FIX_PLAYER_ANNOTATION_LEAKAGE && !isChatRoomURL && (async () => {
+      // YouTube: each annotation calls K.addEventListener("crn_annotations_module", ...) and K.addEventListener("crx_annotations_module", ...) in constructor
+      // The cards call K.addEventListener("videodatachange", this.xx.bind(this)) as well.
+      // annotations_module.unload() destroys all annotations. But the listeners are not removed.
+
+      const _yt_player = await _yt_player_observable.obtain();
+      if (!_yt_player || typeof _yt_player !== 'object') return;
+
+      let moduleProto = null; // class { load() { this.loaded = true } unload() { this.loaded = false } create() getOptions() }
+      for (const k of Reflect.ownKeys(_yt_player)) {
+        const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
+        const p = typeof v === 'function' ? v.prototype : null;
+        if (p && ['load', 'unload', 'create', 'getOptions'].every(e => typeof (Object.getOwnPropertyDescriptor(p, e) || 0).value === 'function')) {
+          moduleProto = p;
+          break;
+        }
+      }
+      if (!moduleProto) {
+        console.warn('[yt-js-engine-tamer] FIX_PLAYER_ANNOTATION_LEAKAGE: player module class is not found');
+        return;
+      }
+
+      const listenersOfPlayer = new WeakMap();
+      const checkedProtos = new WeakMap(); // proto -> is annotations_module
+
+      const recordListeners = (player) => {
+        const records = [];
+        const addEventListener = player.addEventListener;
+        player.addEventListener = function (type, fn) {
+          if (type === 'crn_annotations_module' || type === 'crx_annotations_module') {
+            records.push([type, fn]);
+          } else if (type === 'videodatachange' && typeof fn === 'function' && fn.name.startsWith('bound ')) {
+            records.push([type, fn]);
+          }
+          return reflectApply(addEventListener, this, arguments);
+        };
+        listenersOfPlayer.set(player, records);
+      };
+
+      const fixUnload = (proto) => {
+        const unload = proto.unload;
+        proto.unload = function () {
+          const player = this.player;
+          let cards = null;
+          for (const v of Object.values(this)) {
+            if (v && typeof v === 'object' && v.cards instanceof Array && v.element && v.context) cards = v;
+          }
+          const r = reflectApply(unload, this, arguments);
+          const records = listenersOfPlayer.get(player);
+          if (records) {
+            for (const [type, fn] of records.splice(0)) {
+              // other "videodatachange" listeners are not related to the cards
+              if (type === 'videodatachange' && !(cards && objectHasOwn(Object.getPrototypeOf(cards), fn.name.substring(6)))) continue;
+              player.removeEventListener(type, fn);
+            }
+          }
+          return r;
+        };
+      };
+
+      const load = moduleProto.load;
+      moduleProto.load = function () {
+        const proto = Object.getPrototypeOf(this);
+        if (!checkedProtos.has(proto)) {
+          const isAnnotation = objectHasOwn(proto, 'unload') && `${proto.unload}`.includes('"annotations_module"');
+          checkedProtos.set(proto, isAnnotation);
+          if (isAnnotation) fixUnload(proto);
+        }
+        if (checkedProtos.get(proto) && !listenersOfPlayer.has(this.player)) recordListeners(this.player);
+        return reflectApply(load, this, arguments);
+      };
     })();
 
     FIX_yt_player && !isChatRoomURL && (async () => {
