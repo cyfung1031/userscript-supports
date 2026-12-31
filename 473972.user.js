@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.19
+// @version     0.43.20
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -181,6 +181,9 @@
   const FIX_VISIBILITY_HANDLERS_LEAKAGE = true; // the removed elements were kept by the visibility observer if they had never been visible
   const FIX_FLATTENED_NODES_LEAKAGE = true; // the replaced elements (e.g. the video cards of previous channel tab) were kept by the outer control flow component
   const HISTORY_CACHE_MAX_PAGES = 10; // YouTube keeps the full responses of the last 100 pages for the back button. The older pages are requested again. (0 = no change)
+  const FIX_HISTORY_WRONG_PAGE = true; // Back/Forward pressed quickly: the previous page was shown under the URL of another page (e.g. search results in /watch, no video)
+  const FIX_SEARCH_PAGE_TITLE = true; // the tab kept the title of the video after going back to the search results
+  const FIX_OBSOLETE_LIVE_METADATA = true; // the title (and view count, date, description) of the previous live stream was shown in the next video
   const SHARE_COMPONENT_ACCESSORS = true; // YouTube defines the same getters & setters (up to ~140) for every single element. Use one set for each component.
 
   // ----------------------------- POPUP UNIQUE ID ISSUE -----------------------------
@@ -6105,7 +6108,37 @@
     };
   }
 
-  if (HISTORY_CACHE_MAX_PAGES > 0 && !isChatRoomURL) {
+  if ((HISTORY_CACHE_MAX_PAGES > 0 || FIX_HISTORY_WRONG_PAGE) && !isChatRoomURL) {
+
+    // YouTube: when a page has to be requested again for Back/Forward, the data of the page being left is saved to the entry of the requested page.
+    // It is replaced after the page is loaded. If the user leaves before that, the entry keeps the wrong page.
+    const fixHistoryCache = (cache) => {
+      const cacheSet = cache.set;
+      if (typeof cacheSet !== 'function' || cacheSet.length !== 2) return;
+      const entryTimes = new WeakMap(); // page data -> the history entry which it is saved to
+      let wrongData = null;
+      let wrongEntryTime = 0;
+      const isCurrentURL = (url) => {
+        const u = new URL(url, location.origin);
+        return u.pathname === location.pathname && u.search === location.search;
+      };
+      cache.set = function (entryTime, snapshot) {
+        const data = (snapshot || 0).rootData;
+        if (data && typeof data === 'object') {
+          if (data === wrongData && entryTime === wrongEntryTime) return;
+          const savedEntryTime = entryTimes.get(data);
+          if (savedEntryTime && savedEntryTime !== entryTime && entryTime === (history.state || 0).entryTime && typeof data.url === 'string' && !isCurrentURL(data.url)) {
+            wrongData = data;
+            wrongEntryTime = entryTime;
+            return;
+          }
+          entryTimes.set(data, entryTime);
+        }
+        return reflectApply(cacheSet, this, arguments);
+      };
+      console.log('[yt-js-engine-tamer] FIX_HISTORY_WRONG_PAGE fix applied');
+    };
+
     // YouTube: constructor(...g) { super(...g); this.historyEntryTime = 0; this.historySnapshotCache = this.createHistoryCache() }
     Object.defineProperty(Object.prototype, 'historySnapshotCache', {
       get() {
@@ -6113,16 +6146,36 @@
       },
       set(nv) {
         Object.defineProperty(this, 'historySnapshotCache', { value: nv, writable: true, enumerable: true, configurable: true });
-        if (nv && nv.maxSize > HISTORY_CACHE_MAX_PAGES && nv.timeToDataCache instanceof Map) {
+        if (nv && nv.maxSize > 0 && nv.timeToDataCache instanceof Map) {
           delete Object.prototype.historySnapshotCache;
-          nv.maxSize = HISTORY_CACHE_MAX_PAGES + 1; // the current page is also saved when the user goes back
-          console.log(`[yt-js-engine-tamer] historySnapshotCache.maxSize = ${HISTORY_CACHE_MAX_PAGES}`);
+          if (HISTORY_CACHE_MAX_PAGES > 0 && nv.maxSize > HISTORY_CACHE_MAX_PAGES) {
+            nv.maxSize = HISTORY_CACHE_MAX_PAGES + 1; // the current page is also saved when the user goes back
+            console.log(`[yt-js-engine-tamer] historySnapshotCache.maxSize = ${HISTORY_CACHE_MAX_PAGES}`);
+          }
+          FIX_HISTORY_WRONG_PAGE && fixHistoryCache(nv);
         }
       },
       enumerable: false,
       configurable: true
     });
   }
+
+  FIX_SEARCH_PAGE_TITLE && !isChatRoomURL && whenCEDefined('ytd-search').then(() => {
+    // YouTube: ytd-search updates the title only in dataChanged(). The data is not changed when the user goes back to the same results.
+    const cProto = insp(document.createElement('ytd-search')).constructor.prototype; // the methods are not available before the first element is created
+    const loadPage_ = cProto.loadPage_;
+    if (typeof loadPage_ !== 'function' || loadPage_.length !== 1 || typeof cProto.updateTitle !== 'function' || cProto.updateTitle.length !== 0) {
+      console.warn('[yt-js-engine-tamer] FIX_SEARCH_PAGE_TITLE is not applied. YouTube engine changed.');
+      return;
+    }
+    cProto.loadPage_ = function (data) {
+      const isSameData = data && this.data === data;
+      const r = reflectApply(loadPage_, this, arguments);
+      if (isSameData) this.updateTitle();
+      return r;
+    };
+    console.log('[yt-js-engine-tamer] FIX_SEARCH_PAGE_TITLE fix applied');
+  });
 
   FIX_DOM_REPEAT_TEMPLATE_LEAKAGE && whenCEDefined('dom-repeat').then(() => {
     // YouTube: templateInfo.templatizeInstanceClass is created once for each template.
@@ -6584,7 +6637,39 @@
           }
         }
       }
+
+      // YouTube: the metadata of the previous live stream is still requested before the response of the next video is ready.
+      // The result is applied to the page without checking the video.
+      const fetchingEndpoints = new Set();
+      const isObsoleteEndpoint = (endpoint) => {
+        const videoId = ((endpoint || 0).updatedMetadataEndpoint || 0).videoId;
+        if (!videoId || location.pathname !== '/watch' || new URLSearchParams(location.search).get('v') === videoId) return false;
+        // the URL is changed earlier than the page. The current video is still the previous one if the navigation is not finished.
+        const playerData = insp(document.querySelector('ytd-watch-flexy')).playerData;
+        const playerVideoId = ((playerData || 0).videoDetails || 0).videoId;
+        return !!playerVideoId && playerVideoId !== videoId;
+      };
+      const metadataActions = new Set(['yt-update-title-action', 'yt-update-description-action', 'yt-update-viewership-action', 'yt-update-date-text-action']);
+      let actionRouter = null;
+      const hookActionRouter = () => {
+        // YouTube: onYtAction_(N) { this.actionRouter_.handleAction(N.detail) }
+        actionRouter = insp(document.querySelector('ytd-app')).actionRouter_;
+        const handleAction = (actionRouter || 0).handleAction;
+        if (typeof handleAction !== 'function' || handleAction.length !== 1) return;
+        actionRouter.handleAction = function (action) {
+          if (fetchingEndpoints.size > 0 && metadataActions.has((action || 0).actionName)) {
+            for (const endpoint of fetchingEndpoints) if (isObsoleteEndpoint(endpoint)) return;
+          }
+          return reflectApply(handleAction, this, arguments);
+        };
+      };
+
       aProto.fetchUpdatedMetadata = function (t, P) {
+
+        if (FIX_OBSOLETE_LIVE_METADATA) {
+          if (isObsoleteEndpoint(t)) return Promise.resolve();
+          if (!actionRouter) hookActionRouter();
+        }
 
         // if (!qxt) {
         //   qxt = true;
@@ -6599,7 +6684,13 @@
         //   });
         // }
         const [promise, D] = yieldResultWrapping(() => this.fetchUpdatedMetadata517(t, P));
+        if (FIX_OBSOLETE_LIVE_METADATA && t && typeof (promise || 0).then === 'function') {
+          fetchingEndpoints.add(t);
+          const fetched = () => { fetchingEndpoints.delete(t); };
+          promise.then(fetched, fetched);
+        }
         if (D) promise.then(() => {
+          if (FIX_OBSOLETE_LIVE_METADATA && isObsoleteEndpoint(t)) return;
           const yieldResult = D.yieldResult;
           if (yieldResult) {
             const mutations = (((yieldResult || 0).frameworkUpdates || 0).entityBatchUpdate || 0).mutations;
