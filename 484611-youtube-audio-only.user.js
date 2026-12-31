@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube: Audio Only
-// @version             2.3.16
+// @version             2.4.0
 // @description         No Video Streaming
 // @namespace           UserScript
 // @author              CY Fung
@@ -121,6 +121,27 @@
         // let debugFlg002 = false;
         // let globalPlayer = null;
         const SHOW_VIDEO_STATIC_IMAGE = true;
+        const FIX_LIVE_HEARTBEAT = true; // YouTube supplies a live heartbeat interval that the override must preserve.
+        let liveHeartbeatFixApplied = false;
+        // e03ac44d (2026-12-31): manifestless live sync waits for video sequences.
+        const FIX_LIVE_AUDIO_GATE = true;
+        // e03ac44d (2026-12-31): vK.abort() calls Kb.abort() on each track.
+        const FIX_FAKE_SB_ABORT = true;
+        let fakeSbAbortFixApplied = false;
+        // e03ac44d (2026-12-31): XY() and wl() set windows and offsets on each track.
+        const FIX_FAKE_SB_PROPERTIES = true;
+        let fakeSbPropertiesFixApplied = false;
+        // e03ac44d en_US (2026-12-31): Qrb reads a.deviceIsAudioOnly; g.Sj.O() passes it to SABR.
+        const FIX_AUDIO_ONLY_CONFIG = true;
+        let audioOnlyConfigFixApplied = false;
+        let audioOnlyConfigWarningReported = false;
+        let audioOnlyPrototypeDescriptor = null;
+        // Embedded players use their own context configuration.
+        const FIX_EMBED_AUDIO_CONFIG = true;
+        let embedAudioConfigFixApplied = false;
+        // _yt_player may become available after the first deviceIsAudioOnly assignment.
+        const FIX_PREPARE_PLAYER = true;
+        let preparePlayerFixApplied = false;
 
         if (typeof AbortSignal === 'undefined') throw new DOMException("Please update your browser.", "NotSupportedError");
 
@@ -316,10 +337,59 @@
 
         }
 
+        function setAudioOnlyConfig(config, embed = false) {
+            const fix = embed ? FIX_EMBED_AUDIO_CONFIG : FIX_AUDIO_ONLY_CONFIG;
+            if (!fix) {
+                config.deviceIsAudioOnly = true;
+                return;
+            }
+            try {
+                const descriptor = Object.getOwnPropertyDescriptor(config, 'deviceIsAudioOnly');
+                if (descriptor) {
+                    if ('value' in descriptor && descriptor.value === true) return;
+                    if (!('value' in descriptor) || !descriptor.writable) throw new TypeError();
+                    config.deviceIsAudioOnly = true;
+                } else {
+                    const proto = Object.getPrototypeOf(config);
+                    if (proto && proto !== Object.prototype && 'deviceIsAudioOnly' in proto) throw new TypeError();
+                    if (proto === Object.prototype) {
+                        const inherited = Object.getOwnPropertyDescriptor(proto, 'deviceIsAudioOnly');
+                        if (inherited && (!audioOnlyPrototypeDescriptor ||
+                            inherited.get !== audioOnlyPrototypeDescriptor.get ||
+                            inherited.set !== audioOnlyPrototypeDescriptor.set)) throw new TypeError();
+                    }
+                    Object.defineProperty(config, 'deviceIsAudioOnly', {
+                        value: true,
+                        writable: true,
+                        enumerable: true,
+                        configurable: true
+                    });
+                }
+            } catch (e) {
+                if (!audioOnlyConfigWarningReported) {
+                    audioOnlyConfigWarningReported = true;
+                    console.warn('[yt-audio-only] Audio-only player config is not writable; skipped');
+                }
+                return;
+            }
+            if (embed && !embedAudioConfigFixApplied) {
+                embedAudioConfigFixApplied = true;
+                console.log('[yt-audio-only] FIX_EMBED_AUDIO_CONFIG fix applied');
+            } else if (!embed && fix && !audioOnlyConfigFixApplied) {
+                audioOnlyConfigFixApplied = true;
+                console.log('[yt-audio-only] FIX_AUDIO_ONLY_CONFIG fix applied');
+            }
+        }
+
         function ytConfigFix(config__) {
             const config_ = config__;
 
             if (config_) {
+
+                if (FIX_EMBED_AUDIO_CONFIG && location.pathname.startsWith('/embed/')) {
+                    const embedConfig = config_.WEB_PLAYER_CONTEXT_CONFIGS?.WEB_PLAYER_CONTEXT_CONFIG_ID_EMBEDDED_PLAYER;
+                    if (embedConfig) setAudioOnlyConfig(embedConfig, true);
+                }
 
                 const playerKevlar = ((config_ || 0).WEB_PLAYER_CONTEXT_CONFIGS || 0).WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH || 0;
 
@@ -335,7 +405,7 @@
                     playerKevlar.enableCsiLogging = false;
                     playerKevlar.externalFullscreen = false;
 
-                    playerKevlar.deviceIsAudioOnly = true;          // ← new
+                    setAudioOnlyConfig(playerKevlar);
 
                     const usp = new URLSearchParams("?" + playerKevlar.serializedExperimentFlags);
                     usp.set("html5_onesie_audio_only_playback", "true");
@@ -356,7 +426,7 @@
                 }
 
                 if (config_.PLAYER_CONFIG) {
-                    config_.PLAYER_CONFIG.deviceIsAudioOnly = true; // ← new
+                    setAudioOnlyConfig(config_.PLAYER_CONFIG);
                 }
 
             }
@@ -667,6 +737,105 @@
             let key_yn = '';
             let key_nS = '';
 
+            let liveGateLoader = null;
+            let restoreLiveGate = null;
+            let liveGateWarningReported = false;
+            let liveGateFixApplied = false;
+
+            const clearLiveGate = () => {
+                if (restoreLiveGate) restoreLiveGate();
+                restoreLiveGate = null;
+                liveGateLoader = null;
+            };
+
+            const updateLiveGate = (loader) => {
+                if (!FIX_LIVE_AUDIO_GATE) return;
+                if (loader !== liveGateLoader) clearLiveGate();
+                if (!loader || restoreLiveGate) return;
+                const values = Object.values(loader);
+                if (!values.some(value => value && typeof value === 'object' &&
+                    value.isManifestless === true && value.isLive === true)) return;
+                const controllers = values.filter(value => value && typeof value === 'object' &&
+                    value.audioTrack === loader.audioTrack && value.videoTrack === loader.videoTrack &&
+                    value.policy === loader.policy && value.audioTrack && value.videoTrack &&
+                    Object.values(value).includes(loader));
+                if (!controllers.length) return;
+
+                const source = fn => Function.prototype.toString.call(fn).replace(/\s/g, '');
+                let controller, match, method;
+                for (const candidate of controllers) {
+                    const proto = Object.getPrototypeOf(candidate);
+                    const methods = proto && Object.getOwnPropertyNames(proto).filter(key => key !== 'constructor');
+                    for (const key of methods || []) {
+                        const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+                        if (typeof descriptor?.value !== 'function' || candidate[key] !== descriptor.value) continue;
+                        const signature = source(descriptor.value).match(
+                            /^[$\w]+\(([$\w]+),([$\w]+)\)\{if\(this\.[$\w]+!==0&&\1===this\.audioTrack\)\{if\(this\.policy\.([$\w]+)\)returnthis\.videoTrack\.([$\w]+)\(\2\)\|\|this\.videoTrack\.\4\(\2\+1\);/
+                        );
+                        if (signature && source(descriptor.value).includes(`if(${signature[2]}>`) &&
+                            /\)return(?:!1|false)\}return(?:!0|true)\}$/.test(source(descriptor.value))) {
+                            controller = candidate;
+                            match = signature;
+                            method = key;
+                            break;
+                        }
+                    }
+                    if (match) break;
+                }
+                if (!match) {
+                    if (!liveGateWarningReported) {
+                        liveGateWarningReported = true;
+                        console.warn('[yt-audio-only] live audio gate signature not found');
+                    }
+                    return;
+                }
+                const policyKey = match[3];
+                const trackMethod = match[4];
+                const native = controller[method];
+                const own = Object.getOwnPropertyDescriptor(controller, method);
+                const isSequenceLookup = text =>
+                    /returnthis\.[$\w]+\.has\([$\w]+\)/.test(text) ||
+                    /returnthis\.[$\w]+(?:\(\))?\.some\(([$\w]+)=>\1\.info\.[$\w]+===[$\w]+\)/.test(text);
+                const isDelegatedLookup = text =>
+                    /^[$\w]+\(([$\w]+)\)\{return!!this(?:\.[$\w]+|\[[$\w]+\.[$\w]+\[\d+\]\])\?\.[$\w]+\(\1\)\|\|this(?:\.[$\w]+|\[[$\w]+\.[$\w]+\[\d+\]\])(?:\.[$\w]+|\[[$\w]+\.[$\w]+\[\d+\]\])\(\1\)\}$/.test(text);
+                const wrapped = function (track, sequence) {
+                    const result = reflectApply(native, this, arguments);
+                    if (result !== false || this !== controller || track !== this.audioTrack ||
+                        !this.policy?.[policyKey] || this.videoTrack?.ra?.info?.id !== '0' ||
+                        this.videoTrack.ra.info.mimeType !== 'fakesb') return result;
+                    const hasSequence = track?.[trackMethod];
+                    if (typeof hasSequence !== 'function') return result;
+                    const trackSource = source(hasSequence);
+                    const validLookup = isSequenceLookup(trackSource) || (isDelegatedLookup(trackSource) &&
+                        Object.values(track).some(value => value && typeof value === 'object' &&
+                            typeof value[trackMethod] === 'function' && isSequenceLookup(source(value[trackMethod]))));
+                    if (!validLookup || reflectApply(hasSequence, track, [sequence]) !== true) return result;
+                    if (!liveGateFixApplied) {
+                        liveGateFixApplied = true;
+                        console.log('[yt-audio-only] live audio gate fix applied');
+                    }
+                    return true;
+                };
+                try {
+                    Object.defineProperty(controller, method, { configurable: true, writable: true, value: wrapped });
+                } catch (error) {
+                    if (!liveGateWarningReported) {
+                        liveGateWarningReported = true;
+                        console.warn('[yt-audio-only] live audio gate could not be wrapped', error);
+                    }
+                    return;
+                }
+                liveGateLoader = loader;
+                restoreLiveGate = () => {
+                    if (controller[method] !== wrapped) return;
+                    if (own) Object.defineProperty(controller, method, own);
+                    else delete controller[method];
+                };
+            };
+
+            window.addEventListener('pagehide', clearLiveGate);
+
+
             let key_L1 = ''; // playerDap -> internalDap
 
             let internalAppXT = null;
@@ -761,6 +930,8 @@
 
                 }
 
+
+                updateLiveGate(key_nS && internalApp ? internalApp[key_nS] : null);
 
                 if (!internalAppPTDone) {
                     const proto = internalApp ? internalApp.__proto__ : null;
@@ -1473,8 +1644,6 @@
                     }
                 });
 
-
-
                 const ytEmbedPageReady = observablePromise(() => document.querySelector('audio, video')).obtain();
 
 
@@ -1658,6 +1827,22 @@
                     const dummy = document.querySelector('ytd-player') || document.createElement('ytd-player');
                     const cnt = insp(dummy);
                     const cProto = cnt.constructor.prototype;
+                    if (FIX_AUDIO_ONLY_CONFIG) {
+                        const getContextConfig = cProto.getWebPlayerContextConfig_;
+                        const signature = typeof getContextConfig === 'function' ? `${getContextConfig}` : '';
+                        // live_chat_base jJWrFIIlVUQ.2021 (2026-12-31): pf("WEB_PLAYER_CONTEXT_CONFIGS")[this.context] may be cloned.
+                        if (signature.includes('WEB_PLAYER_CONTEXT_CONFIGS') && signature.includes('this.context')) {
+                            cProto.getWebPlayerContextConfig_ = function (...args) {
+                                const config = reflectApply(getContextConfig, this, args);
+                                if (this.context === 'WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH' && config && typeof config === 'object') {
+                                    setAudioOnlyConfig(config);
+                                }
+                                return config;
+                            };
+                        } else {
+                            console.warn('[yt-audio-only] FIX_AUDIO_ONLY_CONFIG player context signature changed');
+                        }
+                    }
                     cProto.createMainAppPlayer932_ = cProto.createMainAppPlayer_;
                     cProto.initPlayer932_ = cProto.initPlayer_;
                     const configFixBeforeCreate = () => {
@@ -1671,13 +1856,15 @@
                     cProto.createMainAppPlayer_ = function (a, b, c) {
                         configFixBeforeCreate();
                         // Force audio-only on the per-instance config passed in.
-                        try {
-                            if (a && typeof a === 'object') {
-                                a.deviceIsAudioOnly = true;
-                                if (a.attrs && typeof a.attrs === 'object') a.attrs.deviceIsAudioOnly = true;
-                                if (a.args && typeof a.args === 'object') a.args.audio_only = '1';
-                            }
-                        } catch (e) { }
+                        if (!FIX_AUDIO_ONLY_CONFIG) {
+                            try {
+                                if (a && typeof a === 'object') {
+                                    setAudioOnlyConfig(a);
+                                    if (a.attrs && typeof a.attrs === 'object') setAudioOnlyConfig(a.attrs);
+                                    if (a.args && typeof a.args === 'object') a.args.audio_only = '1';
+                                }
+                            } catch (e) { }
+                        }
                         let r = this.createMainAppPlayer932_(a, b, c);
                         try {
                             (async () => {
@@ -2150,8 +2337,14 @@
         });
 
         let prepared = false;
+        let preparePlayerPending = false;
         function prepare() {
             if (prepared) return;
+            if (FIX_PREPARE_PLAYER && (!window._yt_player || typeof window._yt_player !== 'object')) {
+                preparePlayerPending = true;
+                return;
+            }
+            preparePlayerPending = false;
             prepared = true;
 
 
@@ -2166,7 +2359,8 @@
                     if (p.setData.__YtAudioDataSetFix__) continue;
                     p.setData8117 = p.setData;
                     p.setData = function (B, ...args) {
-                        const heartbeatParams = ((B || 0).raw_player_response || 0).heartbeatParams;
+                        const response = (B || 0).raw_player_response || 0;
+                        const heartbeatParams = response.heartbeatParams;
                         if (heartbeatParams) {
                             heartbeatParams.softFailOnError = true;
                             // heartbeatParams.useInnertubeHeartbeatsForDrm = false;
@@ -2174,8 +2368,18 @@
                             if (typeof heartbeatParams.intervalMilliseconds === "string" || typeof heartbeatParams.intervalMilliseconds === "number") {
                                 const l = +heartbeatParams.intervalMilliseconds;
                                 if (l > 1 && l < 3600000) {
-                                    let d = 3600000;
-                                    heartbeatParams.intervalMilliseconds = typeof heartbeatParams.intervalMilliseconds === "string" ? `${d}` : d;
+                                    // heartbeat.js: a.heartbeatParams?.interval?a.heartbeatParams.interval*1E3
+                                    // Player build e03ac44d, checked 2026-12-31.
+                                    // Live responses can request 15000 ms; stretching it delays live heartbeats.
+                                    if (FIX_LIVE_HEARTBEAT && response.videoDetails && response.videoDetails.isLive === true) {
+                                        if (!liveHeartbeatFixApplied) {
+                                            liveHeartbeatFixApplied = true;
+                                            console.log('[yt-audio-only] FIX_LIVE_HEARTBEAT fix applied');
+                                        }
+                                    } else {
+                                        let d = 3600000;
+                                        heartbeatParams.intervalMilliseconds = typeof heartbeatParams.intervalMilliseconds === "string" ? `${d}` : d;
+                                    }
                                 }
                             }
                             console.log("[yt-audio-only] setData heartbeatParams", heartbeatParams);
@@ -2248,6 +2452,7 @@
             configurable: true
 
         });
+        audioOnlyPrototypeDescriptor = Object.getOwnPropertyDescriptor(Object.prototype, 'deviceIsAudioOnly');
 
         const supportedFormatsConfig = () => {
 
@@ -2343,6 +2548,8 @@
                 const eventTarget = new EventTarget();
 
                 let isUpdating = false;
+                let isRemoving = false;
+                let operationGeneration = 0;
                 let currentMode = 'segments';
                 let tsOffset = 0;
                 let windowStart = 0;
@@ -2448,6 +2655,7 @@
                 };
 
                 const getAudioSiblingProp = (prop, fallback) => {
+                    if (FIX_FAKE_SB_PROPERTIES) return fallback;
                     try {
                         const audioSb = getAudioSibling();
                         if (audioSb) return audioSb[prop];
@@ -2459,6 +2667,13 @@
                 };
 
                 const setAudioSiblingProp = (prop, value) => {
+                    if (FIX_FAKE_SB_PROPERTIES) {
+                        if (!fakeSbPropertiesFixApplied) {
+                            fakeSbPropertiesFixApplied = true;
+                            console.log('[yt-audio-only] FIX_FAKE_SB_PROPERTIES fix applied');
+                        }
+                        return;
+                    }
                     try {
                         const audioSb = getAudioSibling();
                         if (audioSb) audioSb[prop] = value;
@@ -2540,14 +2755,21 @@
                     }
 
                     isUpdating = true;
+                    if (FIX_FAKE_SB_ABORT) {
+                        operationGeneration++;
+                        isRemoving = methodName === 'remove';
+                    }
                 };
 
                 const finishOperationAsync = () => {
+                    const generation = operationGeneration;
                     queueTask(() => {
                         triggerEvent('updatestart');
 
                         queueTask(() => {
+                            if (FIX_FAKE_SB_ABORT && generation !== operationGeneration) return;
                             isUpdating = false;
+                            isRemoving = false;
                             triggerEvent('update');
                             triggerEvent('updateend');
                             maybePrintSummary();
@@ -2741,6 +2963,30 @@
                 fake.abort = function () {
                     stats.abortCount++;
                     dlog('abort track requested');
+
+                    if (FIX_FAKE_SB_ABORT) {
+                        if (!fakeSbAbortFixApplied) {
+                            fakeSbAbortFixApplied = true;
+                            console.log('[yt-audio-only] FIX_FAKE_SB_ABORT fix applied');
+                        }
+                        if (isRemoving) {
+                            throw new DOMException(
+                                "Failed to execute 'abort' on 'SourceBuffer': Aborting asynchronous range removal is disallowed.",
+                                "InvalidStateError"
+                            );
+                        }
+                        windowStart = 0;
+                        windowEnd = Infinity;
+                        if (isUpdating) {
+                            operationGeneration++;
+                            isUpdating = false;
+                            queueTask(() => {
+                                triggerEvent('abort');
+                                triggerEvent('updateend');
+                            });
+                        }
+                        return;
+                    }
 
                     if (isUpdating) {
                         isUpdating = false;
@@ -3207,6 +3453,14 @@
                 const _yt_player = await _yt_player_observable.obtain();
 
                 if (!_yt_player || typeof _yt_player !== 'object') return;
+
+                if (FIX_PREPARE_PLAYER && preparePlayerPending) {
+                    prepare();
+                    if (!preparePlayerFixApplied) {
+                        preparePlayerFixApplied = true;
+                        console.log('[yt-audio-only] FIX_PREPARE_PLAYER fix applied');
+                    }
+                }
 
                 window.ktg = _yt_player;
 
