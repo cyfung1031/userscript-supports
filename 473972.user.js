@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.21
+// @version     0.43.22
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -347,7 +347,7 @@
 
   // const setImmediate = ((self || 0).jmt || 0).setImmediate;
   /** @type {(f: ()=>{})=>{}} */
-  const nextBrowserTick_ = nextBrowserTick;
+  const nextBrowserTick_ = typeof nextBrowserTick !== 'undefined' ? nextBrowserTick : null;
   if (typeof nextBrowserTick_ !== "function" || (nextBrowserTick_.version || 0) < 2) {
     console.log('nextBrowserTick is not found.');
     return;
@@ -3920,9 +3920,12 @@
 
     let fcjLastLen = null;
     let fcjTimerId = 0;
+    let fcjJobId = 0;
     let fcjRequestFinish = false;
     let fcjCheckLater = 0;
     let fcjFn;
+
+    let cancelFixedJob = null; // the jobs in fixAddJob are also run by the timers here, so they have to be cancelled as well
 
     const fetchCommentJobDone = () => {
       fcjRequestFinish = false;
@@ -3932,6 +3935,8 @@
       console.log('[yt-js-engine-tamer] fetchCommentJob done');
     }
 
+    // [Intended design] The job is polled here and can run before its 1000ms, more than once, until the comments appear.
+    // A cancellation from YouTube also stops the polling. See cancelFixedJob.
     const fetchCommentJobTimerFn = () => {
       if (!fcjTimerId) return;
       if (fcjRequestFinish) fcjLastLen = -1;
@@ -3943,7 +3948,10 @@
       let sFinal = false;
       if (len1 !== len0) {
         fcjCheckLater = 0;
+        const jobId = fcjJobId;
+        fcjJobId = 0; // YouTube cancels the job inside the job itself
         fcjFn();
+        fcjJobId = jobId;
         const len2 = fcjLastLen = document.querySelectorAll(selector).length;
         if (len2 !== len1) {
           sFinal = true;
@@ -3967,6 +3975,7 @@
         fetchCommentJobDone();
       }
       fcjFn = a;
+      fcjJobId = cid;
       fcjLastLen = -1;
       console.log('[yt-js-engine-tamer] fetchCommentJob start');
       fcjTimerId = setInterval_(fetchCommentJobTimerFn, 78.0975);
@@ -4029,7 +4038,16 @@
 
 
       let qa = null;
+      let qaId = 0;
       let qasf = '';
+
+      cancelFixedJob = (id) => {
+        if (id === qaId) {
+          qa = null;
+          qaId = 0;
+        }
+        if (id === fcjJobId && fcjTimerId > 0) fetchCommentJobDone();
+      };
 
 
       document.addEventListener("fullscreenchange", (evt) => {
@@ -4088,12 +4106,12 @@
             qasf = sf;
             qa = a;
             // console.log(12883, a)
-            return nv(() => {
+            return (qaId = nv(() => {
               if (qa === a) {
                 qa = null;
                 a();
               }
-            }, b, c);
+            }, b, c));
           }
         }
 
@@ -4151,6 +4169,7 @@
       return function (a) {
         if (a < 0) return nv(a);
         // cancelStore[a] = true; // tbc
+        if (a && cancelFixedJob) cancelFixedJob(a);
         nv(a);
       }
     }
@@ -4280,7 +4299,7 @@
       // see https://bugzilla.mozilla.org/show_bug.cgi?id=1756970
       // see https://bugzilla.mozilla.org/show_bug.cgi?id=1842437
 
-      const v = typeof (this || 0).now23 === 'function' ? this.now23() + s : reflectApply(f, performance, []) + s; // v > 0.14
+      let v = typeof (this || 0).now23 === 'function' ? this.now23() + s : reflectApply(f, performance, []) + s; // v > 0.14
       if (u + 0.0015 < (u = v)) k = 0; // note: hRes should be accurate to 5 µs in isolated contexts
       else if (k < 0.001428) k += 1e-6 / 7; // M = 10000 * m; m * 9996 = 0.001428
       else { // more than 9998 consecutive calls
@@ -4297,6 +4316,7 @@
          *  */
         k = 0;
         s += 1 / 7;
+        u = v += 1 / 7; // same shift as the next call; otherwise it is smaller than the previous one
       }
       return v + k; // 0 < v - M < v - M + k < v
     }
@@ -4305,7 +4325,7 @@
     if (`${performance.now()}` === `${performance.now()}`) {
       const msg1 = 'performance.now is modified but performance.now() is not strictly increasing.';
       const msg2 = 'performance.now cannot be modified and performance.now() is not strictly increasing.';
-      loggerMsg = performance.now !== performance.now16 ? msg1 : msg2; // might not able to set in Firefox
+      loggerMsg = performance.now === performance.now16 ? msg1 : msg2; // might not able to set in Firefox
     }
     loggerMsg && console.warn(loggerMsg);
   })();
@@ -4324,6 +4344,9 @@
         const node = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
         if (node) node.removeChild(node);
       } catch (e) { targetErrorMessage = (e || 0).message || targetErrorMessage; }
+      // [Intended design] Tolerant removeChild. If the child is not under this parent, it is returned without throwing NotFoundError,
+      // because an exception here would break the rest of YouTube's rendering or cleanup. Other errors are still thrown.
+      // The warning "Node is not removed from parent" is for information only. e.g. destroy() in YouTube's annotations_module.js
       Node.prototype.removeChild = function (child) {
         let err;
         try {
@@ -5436,6 +5459,9 @@
         }
         open(method, url, ...args) {
           let skip = false;
+          // [Intended design] The ads and logging requests are skipped by the substring matching of the whole URL, query string included.
+          // They are replaced by an empty data: URL such that YouTube still gets a normal completion. Watch history (/api/stats/ other than qoe and ads) is not skipped.
+          if (url instanceof hURL) url = url.href;
           if (!url || typeof url !== 'string') skip = true;
           else if (typeof url === 'string') {
             let turl = url[0] === '/' ? `.youtube.com${url}` : `${url}`;
@@ -5645,7 +5671,7 @@
             euyVal = euyVal | 1;
             return -999;
           }
-          if (prop === 'target') {
+          if (prop === 'target' || prop === 'currentTarget') {
             euyVal = euyVal | 2;
             return euxElm
           }
@@ -5668,7 +5694,11 @@
       return { euzObj, euyEvt, setVal, getVal };
     }
 
+    // [Intended design] The listener is executed once with a fake event to see which properties it reads, as the minified names always change.
+    // Only the listeners containing "overscrollConfig" are executed. The fake objects throw for any unexpected access.
     let checkWheelListener = (callback) => {
+
+      if (!`${callback}`.includes('overscrollConfig')) return 'IGNORE'; // the listener is executed below, so skip the listeners not related
 
       let callbackIdentifier = '';
 
@@ -6118,7 +6148,13 @@
 
   if ((FIX_HIDDEN_TAB_WEB_LOCK || FIX_IDLE_DATABASE_CONNECTIONS) && pdHiddenGet) {
     const runVisibilityHandlers = () => {
-      for (const handler of visibilityHandlers) handler();
+      for (const handler of visibilityHandlers) {
+        try {
+          handler();
+        } catch (e) {
+          console.warn(e);
+        }
+      }
     };
     reflectApply(pureAddEventListener, document, ['visibilitychange', (evt) => {
       runVisibilityHandlers();
@@ -6153,7 +6189,11 @@
       let timer = 0;
       const handler = () => {
         clearTimeout(timer);
-        check();
+        try {
+          check();
+        } catch (e) {
+          console.warn(e); // the lock is still in use
+        }
         timer = isPageHidden() ? setTimeout(handler, 90000) : 0; // longer than the 60s of YouTube
       };
       try {
@@ -6282,6 +6322,8 @@
     let timer = 0;
     let logged = false;
 
+    // [Intended design] No tracking of active transactions or explicit close() is required.
+    // db.close() waits for the running transactions to complete, and closing a closed connection has no effect.
     const closeIdleConnections = () => {
       timer = 0;
       if (!isPageHidden()) return;
@@ -8323,7 +8365,7 @@
 
       // trigger in rendererStamperApplyChangeRecord_
 
-      if (typeof indexSplicesObj === 'object' && indexSplicesObj.indexSplices instanceof Array) {
+      if (((indexSplicesObj || 0).indexSplices || 0).length > 0 && indexSplicesObj.indexSplices instanceof Array) {
       } else {
         return this.stampDomArraySplices7409_(stampKey, containerId, indexSplicesObj);
       }
@@ -8708,13 +8750,22 @@
   }
 
   if (FIX_fix_requestIdleCallback_timing && !window.requestIdleCallback471 && typeof window.requestIdleCallback === 'function') {
+    const waitingIds = new Set(); // fired by the browser but still waiting for pLoad
     window.requestIdleCallback471 = window.requestIdleCallback;
     window.requestIdleCallback = function (f, ...args) {
-      return (this || window).requestIdleCallback471(async function () {
+      const id = (this || window).requestIdleCallback471(async function () {
+        waitingIds.add(id);
         await pLoad.then();
+        if (!waitingIds.delete(id)) return; // cancelled
         // await new Promise(nextBrowserTick_);
         reflectApply(f, this, arguments);
       }, ...args);
+      return id;
+    }
+    const cancelIdleCallback_ = window.cancelIdleCallback;
+    window.cancelIdleCallback = function (id) {
+      waitingIds.delete(id);
+      return reflectApply(cancelIdleCallback_, this || window, arguments);
     }
   }
 
@@ -9892,7 +9943,7 @@
         // const did = Math.floor(Math.random() * 314159265359 + 314159265359).toString(36);
 
         // console.log(8380,did, cv, sv)
-        if (!cv && !sv) return true;
+        if (!cv && !sv && sv !== 0) return true;
         if (cv === sv) return true;
 
         // skip 0~9px => L>=4
@@ -9906,6 +9957,8 @@
             const { screenWidth, screenHeight } = getScreenInfo;
             let pWidth = screenWidth + 1024;
             let pHeight = screenHeight + 768;
+            // [Intended design] A change smaller than about 1px (depending on the screen width) is skipped to avoid useless style updates.
+            // It is compared with the current value, so the small changes cannot be accumulated to a large error.
             const minRatio = 0.003;
             const dw = pWidth * 0.0003; // min dw = 0.3072
             const dh = pHeight * 0.0003; // min dh = 0.2304

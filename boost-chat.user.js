@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                YouTube Boost Chat
 // @namespace           UserScripts
-// @version             0.3.39
+// @version             0.3.40
 // @license             MIT
 // @match               https://*.youtube.com/live_chat*
 // @author              CY Fung
@@ -99,6 +99,9 @@ SOFTWARE.
   let isThisBrowserSupported = true;
   let DO_scrollIntoViewIfNeeded = false;
 
+  // Shadow root is not used (USE_SHADOWROOT = false), and the non-shadow structure is the tested one.
+  // [Note] The condition below is inverted (false in all modern browsers), and it is kept because CAN_USE_SHADOWROOT alone also controls #bst-noscript-div in setupBoostChat.
+  // Do not just correct it. That would move the shared YouTube elements into a shadow root.
   const CAN_USE_SHADOWROOT = typeof Element.prototype.attachShadow !== 'function';
   const SHOULD_USE_SHADOWROOT = USE_SHADOWROOT && CAN_USE_SHADOWROOT;
 
@@ -120,6 +123,9 @@ SOFTWARE.
     return;
   }
 
+  // [Intended design] Published as early as possible, before the chat is ready, because YouTube Super Fast Chat reads it when YouTube's classes are being set up.
+  // The bits tell YouTube Super Fast Chat which of its hacks are handled here and shall be skipped. 0x40000 = Boost Chat is enabled.
+  // It is not a sign that Boost Chat is ready. If it is not set, YouTube Super Fast Chat works on its own.
   const _flag0281_ = window._flag0281_ = 0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x40000;
 
 
@@ -4849,6 +4855,8 @@ SOFTWARE.
     /** @type {HTMLElement} */
     let _bstMain = null;
     const wAttachRoot = new WeakMap();
+    let boostChatLoaded = false;
+    let disposeMessageList = null;
     let _flushed = 0; // 0 no flushed; 1 flushed; 2 flushing
     // let bstMainScrollCount = 0;
 
@@ -4999,6 +5007,7 @@ SOFTWARE.
       if (!targetElement) return;
       // if(!this.visibleItems__) this.visibleItems__ = [];
       listObserversCleanup();
+      if (disposeMessageList) disposeMessageList(); // YouTube creates a new list when the chat view is switched
 
       // this.visibleItemsCount = 0;
       targetElement = targetElement.closest('#item-offset.yt-live-chat-item-list-renderer') || targetElement;
@@ -5101,7 +5110,7 @@ SOFTWARE.
       }
       _bstMain = bstMain;
 
-      document.head.appendChild(document.createElement('style')).textContent = `${cssTexts.outer}`;
+      if (!boostChatLoaded) document.head.appendChild(document.createElement('style')).textContent = `${cssTexts.outer}`;
 
       attachRoot.appendChild(document.createElement('style')).textContent = `${cssTexts.inner}`;
       messageList = document.createElement('div')
@@ -5168,7 +5177,7 @@ SOFTWARE.
       });
 
       messageList.profileCard = profileCard;
-      render(SolidMessageList, messageList);
+      disposeMessageList = render(SolidMessageList, messageList);
 
       reflectApply(addMessageOverflowAnchorToShadow, this, [attachRoot]);
 
@@ -5646,7 +5655,7 @@ SOFTWARE.
 
         if (waitingToShowMenu_ && target instanceof Element) {
           const { pageX0, pageY0 } = waitingToShowMenu_;
-          const { pageX, pageY } = evt;
+          const { pageX, pageY, clientX, clientY } = evt;
 
           const d = distance(pageX - pageX0, pageY - pageY0);
 
@@ -5656,7 +5665,7 @@ SOFTWARE.
 
             const elementRect = messageEntry0.getBoundingClientRect();
 
-            if (pageX >= elementRect.left && pageX <= elementRect.right && pageY >= elementRect.top && pageY <= elementRect.bottom) {
+            if (clientX >= elementRect.left && clientX <= elementRect.right && clientY >= elementRect.top && clientY <= elementRect.bottom) {
 
               showMenu(messageEntry0);
             } else if (menuRenderObj.messageUid) {
@@ -5768,7 +5777,7 @@ SOFTWARE.
           if (isDark) reflectApply(_setAttribute, messageList, ['dark', '']);
           else reflectApply(_removeAttribute, messageList, ['dark']);
         };
-        (new MutationObserver(attributeFn)).observe(document.documentElement, { attributes: true });
+        if (!boostChatLoaded) (new MutationObserver(attributeFn)).observe(document.documentElement, { attributes: true });
         attributeFn();
       }
 
@@ -5797,7 +5806,7 @@ SOFTWARE.
       moMessageList = new MutationObserver((entries) => {
         for (const e of entries) {
           for (const n of e.addedNodes) {
-            if (n.getAttribute('bst-list-entry') === "1") {
+            if (n.nodeType === 1 && n.getAttribute('bst-list-entry') === "1") {
               n.setAttribute('bst-list-entry', "2");
               // if (ioMessageList) {
               //   ioMessageList.unobserve(n);
@@ -5811,6 +5820,9 @@ SOFTWARE.
       });
 
       moMessageList.observe(messageList, { subtree: false, childList: true });
+
+      if (boostChatLoaded) return; // the followings are not related to a particular list
+      boostChatLoaded = true;
 
       let uxx6 = 0;
       createEffect(() => {
@@ -6419,6 +6431,7 @@ f.handleRemoveChatItemAction_ = function(a) {
       _flushed = 0;
 
       this.bstClearCount = (this.bstClearCount & 1073741823) + 1;
+      menuMenuCache.clear();
       const activeItems_ = this.activeItems_;
       if (activeItems_) activeItems_.length = 0;
       // this.setupVisibleItemsList();
@@ -6665,14 +6678,14 @@ f.handleRemoveChatItemAction_ = function(a) {
 
               handleGetContextMenuResponse_: function (a) {
                 if (a.response && !a.liveChatItemContextMenuSupportedRenderers) a = a.response; // wrapped, depending on YouTube's network layer
-                a.isSuccess = true;
+                a.isSuccess = !a.error; // YouTube also passes the failed request here
                 menuMenuCache.set(messageUid, a);
                 resolve(a);
               },
               handleGetContextMenuError: function (a) {
 
-                a.isFailure = true;
-                menuMenuCache.set(messageUid, a);
+                a = Object.assign(a || {}, { isFailure: true });
+                menuMenuCache.delete(messageUid);
                 resolve(a);
 
               }
@@ -6706,6 +6719,9 @@ f.handleRemoveChatItemAction_ = function(a) {
         });
 
         const callback = (a) => {
+
+          if (!a || !a.isSuccess) menuMenuCache.delete(messageUid); // allow retry
+          if (menuRenderObj.messageUid !== messageUid) return; // closed, or opened for another message
 
           if (a && a.isSuccess) {
 
@@ -6762,7 +6778,10 @@ f.handleRemoveChatItemAction_ = function(a) {
 
         const resA = preShowMenu(messageEntry);
         if (resA && typeof resA.then === 'function') {
-          resA.then(callback);
+          resA.then(callback, (e) => {
+            console.warn(e);
+            callback(null);
+          });
         } else if (resA) {
           callback(resA);
         }
@@ -6866,7 +6885,7 @@ f.handleRemoveChatItemAction_ = function(a) {
         if (_addLen === 0) return;
         // if(this.visibleItemsCount > 40) return;
 
-        const maxItemsToDisplay = this.data.maxItemsToDisplay;
+        const maxItemsToDisplay = this.data.maxItemsToDisplay > 0 ? this.data.maxItemsToDisplay : MAX_ITEMS_FOR_TOTAL_DISPLAY;
 
         if (!this.canScrollToBottom_()) {
           _addLen > maxItemsToDisplay * 2 && activeItems_.splice(0, _addLen - maxItemsToDisplay)
@@ -6929,9 +6948,6 @@ f.handleRemoveChatItemAction_ = function(a) {
         }
 
 
-        _flushed = 2;
-        
-
         const solidBuild = messageList.solidBuild;
 
         let existingSet = new Set();
@@ -6947,11 +6963,12 @@ f.handleRemoveChatItemAction_ = function(a) {
 
           const aKey = flushItem ? firstObjectKey(flushItem) : null;
           const aObj = aKey ? flushItem[aKey] : null;
+          // Not displayed. It is left in activeItems_, which is limited by maxItemsToDisplay.
           if (!aObj || aObj.__flushDiscarded__) return null;
 
           const id = aObj.id
           const uid = getUID(aObj);
-          if (existingSet.has(id)) {
+          if (id && existingSet.has(id)) {
             aObj.__flushDiscarded__ = true;
             withFlushDiscarded++;
             return {
@@ -6960,7 +6977,7 @@ f.handleRemoveChatItemAction_ = function(a) {
               alreadyExist: true
             };
           }
-          existingSet.add(id);
+          id && existingSet.add(id);
 
           return {
             flushItem,
@@ -6989,6 +7006,7 @@ f.handleRemoveChatItemAction_ = function(a) {
         const nd = rearrangedW.length;
         if (nd === 0) return;
 
+        _flushed = 2;
 
         const visibleItems = this.visibleItems;
         let wasEmpty = false;
@@ -7076,7 +7094,7 @@ f.handleRemoveChatItemAction_ = function(a) {
         }
         rcKt = (rcKt & 1073741823) + 1;
         resetSelection();
-        if (wasEmpty) messageList.classList.add('bst-listloaded');
+        if (wasEmpty && bstClearCount0 === this.bstClearCount && this.isAttached === true) messageList.classList.add('bst-listloaded');
 
         if (DO_scrollIntoViewIfNeeded) {
           _messageOverflowAnchor && _messageOverflowAnchor.scrollIntoViewIfNeeded();
@@ -7084,7 +7102,7 @@ f.handleRemoveChatItemAction_ = function(a) {
         } else {
           await Promise.resolve();
         }
-        _flushed = 1;
+        _flushed = bstClearCount0 === this.bstClearCount && this.isAttached === true ? 1 : 0;
 
         if (DEBUG_windowVars) window.__bstFlush05__ = Date.now();
 

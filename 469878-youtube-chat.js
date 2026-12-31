@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Super Fast Chat
-// @version             0.102.42
+// @version             0.102.43
 // @license             MIT
 // @name:ja             YouTube スーパーファーストチャット
 // @name:zh-TW          YouTube 超快聊天
@@ -603,7 +603,7 @@
     throw new TypeError('The search argument must be a string or a RegExp');
   };
 
-  const nextBrowserTick_ = nextBrowserTick;
+  const nextBrowserTick_ = typeof nextBrowserTick !== 'undefined' ? nextBrowserTick : null;
   if (typeof nextBrowserTick_ !== "function" || (nextBrowserTick_.version || 0) < 2) {
     console.log('nextBrowserTick is not found.');
     return;
@@ -3420,6 +3420,8 @@
 
 
 
+  // [Intended design] Single pass without sorting, as YouTube gives the thumbnails from small to large.
+  // If the order is different, more than one thumbnail might be kept, which is harmless.
   function setThumbnails(config) {
 
     const { baseObject, thumbnails, flag0, imageLinks } = config;
@@ -3865,6 +3867,9 @@
     const queueMicrotask_ = typeof queueMicrotask === 'function' ? queueMicrotask : (f) => (Promise.resolve().then(f), void 0);
     
 
+    // [Intended design] Each task runs in its own microtask and is counted before fn is called.
+    // If fn throws, the error is reported by the browser, the result of this task is undefined, and the other tasks still continue.
+    // So one invalid message is skipped by the callers and cannot block the whole chat.
     const executeTaskBatch = function (taskArr, firstMarco = true) {
       if (!(taskArr || 0).length) throw new TypeError(`Illegal invocation`);
       return new Promise(resolveFinal => {
@@ -4554,6 +4559,7 @@
                     }
                     if (j === idx) {
                       if (elNode) {
+                        // [Intended design] The existing nodes are not reordered. YouTube only adds and removes items; it does not reorder the displayed items.
                         // if (dNode !== elNode) tasks.push({
                         //   type: 'swap',
                         //   earlyNode: indexEntry[1],
@@ -4611,7 +4617,7 @@
               resolveDM();
             };
             if (tasks.length >= 1) {
-              executeTaskBatch(tasks).then(finalizerFn).catch(console.warn);
+              executeTaskBatch(tasks).catch(console.warn).then(finalizerFn);
             } else {
               finalizerFn();
             }
@@ -4679,7 +4685,10 @@
           this.ec389a = addedCount;
           this.ec389r = removedCount;
           const pr00 = this.ec389pr;
-          const pr11 = this.ec389pr = this[fnKeyH](cTag, cId, pr00).catch(console.warn);
+          const pr11 = this.ec389pr = this[fnKeyH](cTag, cId, pr00).catch(e => {
+            spliceTempDisabled = false; // otherwise all later messages are ignored
+            console.warn(e);
+          });
           if (cTag === 'visibleItems') {
             this.prDelay288 = pr11;
           }
@@ -4691,6 +4700,8 @@
     }
 
 
+    // [Intended design] The callbacks of a frame are fired together. Once the frame is fired, cancel() has no effect on the callbacks of the same frame.
+    // The callbacks have to check their own state. e.g. checkIntersections checks hostElement
     class RAFHub {
       constructor() {
         /** @type {number} */
@@ -6439,12 +6450,33 @@
       // };
 
       const parseHMS = (str) => {
-        let parts = str.split(':');
+        const negative = str.charCodeAt(0) === 45; // '-'
+        let parts = (negative ? str.substring(1) : str).split(':');
         let s = 0;
         for (let i = 0; i < parts.length; i++) {
           s = s * 60 + (+parts[i]);
         }
-        return s;
+        return negative ? -s : s;
+      };
+
+      // `cuts` are the indexes of the actions which remove or replace the earlier messages. The messages are not moved across them.
+      const sortActions = (arr, entries, idxices, cuts, compareFn) => {
+        const len = entries.length;
+        const cutLen = cuts.length;
+        let c = 0;
+        for (let i = 0, j; i < len; i = j) {
+          while (c < cutLen && cuts[c] < idxices[i]) c++;
+          j = len;
+          if (c < cutLen) {
+            j = i + 1;
+            while (j < len && idxices[j] < cuts[c]) j++;
+          }
+          if (j - i < 2) continue;
+          const sorted = entries.slice(i, j).sort(compareFn);
+          for (let k = i; k < j; k++) {
+            arr[idxices[k]] = sorted[k - i].aItem;
+          }
+        }
       };
 
       const preprocessChatLiveActions = (arr, ct_) =>{
@@ -6994,11 +7026,19 @@
           const idxicesLiveMsg = new Array(length);
           let mLenLiveMsg = 0;
 
+          const cuts = [];
+
           for (let idx = 0; idx < length; idx++) {
             const aItem = arr[idx];
             const obj = toLAObj(aItem);
 
             if (!obj) continue;
+
+            if (obj.targetItemId || obj.externalChannelId) {
+              // removal or replacement. It must stay after the messages which it refers to.
+              cuts.push(idx);
+              continue;
+            }
 
             if (obj.id && !obj.__timestampActionRequest__) {
               // for all item entries
@@ -7058,7 +7098,8 @@
               // }
               // timestampUsec = adjustmentTime;
 
-              const adjustmentTime = Math.floor(adjustTimestampFn(obj)); // <μs>
+              const adjusted = adjustTimestampFn(obj);
+              const adjustmentTime = adjusted === null ? NaN : Math.floor(adjusted); // <μs>
               if (!Number.isFinite(adjustmentTime)) {
                 console.warn(`FIX_TIMESTAMP_FOR_REPLAY - no adjustmentTime for ${obj.id}.${obj.timestampUsec}`, obj);
                 continue;
@@ -7089,13 +7130,10 @@
             mArrLiveSC.length = len;
             idxicesLiveSC.length = len;
             // console.log(1213, 'mArrLiveSC', [...mArrLiveSC]);
-            mArrLiveSC.sort((a, b) => {
+            sortActions(arr, mArrLiveSC, idxicesLiveSC, cuts, (a, b) => {
               // sort by: (1) start time - earlier first; (2) end time - earlier first
               return a.t0 - b.t0 || a.t1 - b.t1 || 0;
             });
-            for (let j = 0; j < len; j++) {
-              arr[idxicesLiveSC[j]] = mArrLiveSC[j].aItem;
-            }
             // console.log(1213, 'sorted arr for LiveSC', [...arr]);
           }
 
@@ -7105,13 +7143,10 @@
             mArrLiveMsg.length = len;
             idxicesLiveMsg.length = len;
             // console.log(1413, 'mArrLiveMsg', [...mArrLiveMsg]);
-            mArrLiveMsg.sort((a, b) => {
+            sortActions(arr, mArrLiveMsg, idxicesLiveMsg, cuts, (a, b) => {
               // sort by: timestampUsec - earlier first
               return a.ts - b.ts || 0;
             });
-            for (let j = 0; j < len; j++) {
-              arr[idxicesLiveMsg[j]] = mArrLiveMsg[j].aItem;
-            }
             // console.log(1413, 'sorted arr for LiveMsg', [...arr]);
           }
 
@@ -7192,7 +7227,7 @@
               }
             }
 
-            mArr1.sort((a, b) => {
+            sortActions(arr, mArr1, idxices, cuts, (a, b) => {
               return a.timestampUsec - b.timestampUsec; // <integer μs>
               // const av = a.timestampUsec; // <integer μs>
               // const bv = b.timestampUsec; // <integer μs>
@@ -7205,11 +7240,6 @@
 
               // low index = oldest = smallest timestamp
             });
-
-            // Update original array with sorted items
-            for (let j = 0; j < len; j++) {
-              arr[idxices[j]] = mArr1[j].aItem;
-            }
 
             // console.log(9126, arr.map((e) => {
             //   const o = toLAObj(e);
@@ -7641,6 +7671,7 @@
             Promise.resolve().then(watchUserCSS);
             addCssManaged();
 
+            // [Intended design] _flag0281_ is given by YouTube Boost Chat. See the remarks in YouTube Boost Chat.
             const isBoostChatEnabled = (window._flag0281_ & 0x40000) === 0x40000;
             if (!isBoostChatEnabled) setupEvents();
           }
@@ -8275,13 +8306,12 @@
                 }
               }
 
-              let ps00 = false;
               mclp.flushActiveItems_ = function () {
-                if (ps00) return;
+                if (this.__ps00__) return;
                 // console.log('flushActiveItems_')
-                ps00 = true;
+                this.__ps00__ = true;
                 deferCallback(this, () => {
-                  ps00 = false;
+                  this.__ps00__ = false;
                   // console.log('flushActiveItems3641_')
                   if (this.activeItems_.length > 0) {
                     const data = this.data;
@@ -8301,38 +8331,35 @@
               mclp.refreshOffsetContainerHeight3641_ = mclp.refreshOffsetContainerHeight_;
               mclp.maybeScrollToBottom3641_ = mclp.maybeScrollToBottom_;
 
-              let ps01 = false;
               mclp.showNewItems_ = function () {
-                if (ps01) return;
+                if (this.__ps01__) return;
                 // console.log('showNewItems_')
-                ps01 = true;
+                this.__ps01__ = true;
                 deferCallback(this, () => {
-                  ps01 = false;
+                  this.__ps01__ = false;
                   this.showNewItems3641_();
                 }).catch(console.warn);
               };
 
               if (!ENABLE_NO_SMOOTH_TRANSFORM && !mclp.refreshOffsetContainerHeight26_) {
-                let ps02 = false;
                 mclp.refreshOffsetContainerHeight_ = function () {
-                  if (ps02) return;
+                  if (this.__ps02__) return;
                   // console.log('refreshOffsetContainerHeight_')
-                  ps02 = true;
+                  this.__ps02__ = true;
                   deferCallback(this, () => {
-                    ps02 = false;
+                    this.__ps02__ = false;
                     this.refreshOffsetContainerHeight3641_();
                   }).catch(console.warn);
                 };
               }
 
 
-              let ps03 = false;
               mclp.maybeScrollToBottom_ = function () {
-                if (ps03) return;
+                if (this.__ps03__) return;
                 // console.log('maybeScrollToBottom_')
-                ps03 = true;
+                this.__ps03__ = true;
                 deferCallback(this, () => {
-                  ps03 = false;
+                  this.__ps03__ = false;
                   if (this.atBottom === true) {
 
                     // if (itemsResizeObserverAttached !== true && this.atBottom === true) {
@@ -8353,25 +8380,23 @@
               mclp.maybeResizeScrollContainer3641_ = mclp.maybeResizeScrollContainer_;
               mclp.handleLiveChatActions3641_ = mclp.handleLiveChatActions_;
 
-              let ps11 = false;
               mclp.onScrollItems_ = function (a) {
-                if (ps11) return;
+                if (this.__ps11__) return;
                 // console.log('onScrollItems_')
-                ps11 = true;
+                this.__ps11__ = true;
                 deferCallback(this, () => {
-                  ps11 = false;
+                  this.__ps11__ = false;
                   this.onScrollItems3641_(a);
                 }).catch(console.warn);
               };
 
               if (!ENABLE_NO_SMOOTH_TRANSFORM) { // no function for ENABLE_NO_SMOOTH_TRANSFORM
-                let ps12 = false;
                 mclp.maybeResizeScrollContainer_ = function (a) {
-                  if (ps12) return;
+                  if (this.__ps12__) return;
                   // console.log('maybeResizeScrollContainer_')
-                  ps12 = true;
+                  this.__ps12__ = true;
                   deferCallback(this, () => {
-                    ps12 = false;
+                    this.__ps12__ = false;
                     this.maybeResizeScrollContainer3641_(a);
                   }).catch(console.warn);
                 };
@@ -9909,6 +9934,7 @@
                       hostElement.setAttribute('__nogc__', ''); // provided to leakage detection script
                       // this.__markReuse13__ = true;
                       reuseStore.set(`<${this.is}>${cntData.id}:${cntData.fullDurationSec}`, mWeakRef(this));
+                      if (reuseStore.size > 255) reuseStore.delete(reuseStore.keys().next().value); // the oldest
                     }
                   }
                 }
@@ -10389,17 +10415,12 @@
             return null;
           };
 
-          let mDelCount = 0;
-
-          let removingSet761 = new WeakSet();
-
           if (FIX_REMOVE_TICKER_ITEM_BY_ID && typeof cProto.splice === 'function' && typeof cProto.markDirty === 'function' && typeof cProto.removeTickerItemById === 'function' && !cProto.removeTickerItemById737 && !cProto.__removeDelayed722__) {
             cProto.removeTickerItemById737 = cProto.removeTickerItemById;
             cProto.__removeDelayed722__ = function () {
-              const removingSet = removingSet761;
-              removingSet761 = new WeakSet();
-              if (!mDelCount) return;
-              mDelCount = 0;
+              const removingSet = this.__removingSet761__;
+              this.__removingSet761__ = null;
+              if (!removingSet) return;
               const stampProcessId761 = stampProcessId761_ || false; // check whether it is added with the same stamping process
               if (!this || !this.splice || !this.markDirty || !this.tickerItems?.length) return;
               let dirty = false;
@@ -10452,7 +10473,7 @@
               }
               const tickerItems = this.tickerItems;
               // let deleteCount = 0;
-              let uDelCount = mDelCount;
+              let removingSet = this.__removingSet761__;
               const oldStore761 = storeTickerIds761;
               storeTickerIds761 = new Map();
               for (let i = tickerItems.length - 1; i >= 0; i--) {
@@ -10463,11 +10484,15 @@
                 if (p) storeTickerIds761.set(dataId, p);
                 if (stampProcessId761 && obj.__stampp761__ === stampProcessId761) continue;
                 if (s.has(dataId)) {
-                  removingSet761.add(tickerItems[i]);
+                  if (!removingSet) {
+                    // the ticker can be re-created when the chat view is switched, so it is not shared
+                    removingSet = this.__removingSet761__ = new WeakSet();
+                    nextBrowserTick_(() => this.__removeDelayed722__());
+                  }
+                  removingSet.add(tickerItems[i]);
                   const w = storeTickerIdInc761(dataId);
                   const trr761 = `${dataId}::${w}`;
                   obj.__tickerRemovingId761__ = trr761;
-                  mDelCount++;
                   // deleteCount++;
                 }
               }
@@ -10475,9 +10500,6 @@
               // console.log('removeTickerItemById#06', a, deleteCount);
               s.has(this.highlightId) && (this.highlightId = void 0);
               // console.log('removeTickerItemById#07', a, deleteCount);
-              if (!uDelCount && mDelCount) {
-                nextBrowserTick_(() => this.__removeDelayed722__());
-              }
             }
           }
 
@@ -11730,11 +11752,21 @@
 
               let r;
               if (doInNextCall) {
-                setTimeout_(() => this.emitSmoothedMessages019(), 250);
+                // YouTube calls this for every new batch of messages, so only one timer is allowed
+                if (!this.__timer018__) {
+                  this.__timer018__ = setTimeout_(() => {
+                    this.__timer018__ = 0;
+                    this.emitSmoothedMessages019();
+                  }, 250);
+                }
+                byPass = false;
               } else {
-                r = this.emitSmoothedMessages018();
+                try {
+                  r = this.emitSmoothedMessages018();
+                } finally {
+                  byPass = false;
+                }
               }
-              byPass = false;
               return r;
             };
             cProto.preprocessActions92_ = cProto[preprocessActionsKey];
