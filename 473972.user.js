@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.16
+// @version     0.43.17
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -171,6 +171,12 @@
 
   const FIX_CHAT_FRAME_LEAKAGE = true; // the previous live chat pages were kept by window.top["havuokmhhs-*"]
   const FIX_OBSERVED_COMPONENTS_LEAKAGE = true; // the previous engagement panels were kept by ytd-watch-flexy
+  const FIX_LAST_HOST_ELEMENT_LEAKAGE = true; // the last created element of every component (with its whole DOM tree) was kept by the prototype of the component
+  const FIX_STAMPER_CACHE_LEAKAGE = true; // the removed lists were kept by the global cache of the stamper
+  const FIX_DOM_REPEAT_TEMPLATE_LEAKAGE = true; // the first dom-repeat of every template (with its whole DOM tree) was kept by the cached class of the template
+  const FIX_UNLOAD_CALLBACK_LEAKAGE = true; // every ad component (with its whole DOM tree) was kept by the callbacks for page unload
+  const FIX_VISIBILITY_HANDLERS_LEAKAGE = true; // the removed elements were kept by the visibility observer if they had never been visible
+  const SHARE_COMPONENT_ACCESSORS = true; // YouTube defines the same getters & setters (up to ~140) for every single element. Use one set for each component.
 
   // ----------------------------- POPUP UNIQUE ID ISSUE -----------------------------
   // example. https://www.youtube.com/channel/UCgPev1KKSCMbnNRsvN83Hag/about
@@ -2373,6 +2379,114 @@
 
     const sProtos = {};
 
+    let unloadCallbackHost = null;
+    const weakUnloadCallbacks = new WeakSet();
+
+    const fixUnloadPlugins = (plugins) => {
+      // YouTube: ready() { Q8Y(() => { this.isAttached && ... }) }; Q8Y -> plugins.push({ document_disposed: { callback } })
+      // It is never uninstalled. Let the component own its callback.
+      Object.defineProperty(plugins, 'push', {
+        value: function (plugin) {
+          const host = unloadCallbackHost;
+          const disposed = (plugin || 0).document_disposed || 0;
+          const callback = disposed.callback;
+          if (host && typeof callback === 'function' && !weakUnloadCallbacks.has(callback)) {
+            const wr = mWeakRef(host);
+            const callbacks = new WeakMap([[host, callback]]);
+            disposed.callback = function () {
+              const host = kRef(wr);
+              if (host) return reflectApply(callbacks.get(host), this, arguments);
+            };
+            weakUnloadCallbacks.add(disposed.callback);
+          }
+          return reflectApply(Array.prototype.push, this, arguments);
+        },
+        writable: true, enumerable: false, configurable: true
+      });
+    };
+
+    const fixUnloadCallback = (cProto) => {
+      const ready = cProto.ready;
+      cProto.ready = function () {
+        const previousHost = unloadCallbackHost;
+        unloadCallbackHost = this;
+        const push = Array.prototype.push;
+        const findPlugins = !fixUnloadCallback.done;
+        if (findPlugins) {
+          Array.prototype.push = function (plugin) {
+            if (((plugin || 0).document_disposed || 0).callback && !Object.hasOwn(this, 'push')) {
+              fixUnloadCallback.done = true;
+              fixUnloadPlugins(this);
+              return this.push(plugin);
+            }
+            return reflectApply(push, this, arguments);
+          };
+        }
+        try {
+          return reflectApply(ready, this, arguments);
+        } finally {
+          if (findPlugins) Array.prototype.push = push;
+          unloadCallbackHost = previousHost;
+        }
+      };
+    };
+
+    class WeakHandlers {
+      // same usage as Map<Element, Map>, without keeping the elements
+      constructor(entries) {
+        this.map = new WeakMap();
+        this.refs = new Set();
+        this.registry = new FinalizationRegistry((ref) => this.refs.delete(ref));
+        for (const [element, value] of entries) this.set(element, value);
+      }
+      get(element) {
+        return (this.map.get(element) || 0).value;
+      }
+      has(element) {
+        return this.map.has(element);
+      }
+      set(element, value) {
+        const entry = this.map.get(element);
+        if (entry) {
+          entry.value = value;
+        } else {
+          const ref = new WeakRef(element);
+          this.map.set(element, { ref, value });
+          this.refs.add(ref);
+          this.registry.register(element, ref, ref);
+        }
+        return this;
+      }
+      delete(element) {
+        const entry = this.map.get(element);
+        if (!entry) return false;
+        this.refs.delete(entry.ref);
+        this.registry.unregister(entry.ref);
+        return this.map.delete(element);
+      }
+      clear() {
+        for (const [element] of this) this.delete(element);
+      }
+      *[Symbol.iterator]() {
+        for (const ref of this.refs) {
+          const element = ref.deref();
+          if (element) yield [element, this.map.get(element).value];
+        }
+      }
+    }
+
+    const fixVisibilityHandlers = (cProto) => {
+      const configureVisibilityObserver = cProto.configureVisibilityObserver_;
+      if (configureVisibilityObserver.weakHandlers) return;
+      const f = cProto.configureVisibilityObserver_ = function () {
+        const observer = this.visibilityObserver;
+        const handlers = (observer || 0).handlers;
+        if (handlers instanceof Map && typeof observer.handleObserveEvent === 'function') observer.handlers = new WeakHandlers(handlers);
+        return reflectApply(configureVisibilityObserver, this, arguments);
+      };
+      f.weakHandlers = true;
+    };
+
     const setupCProto = function (cProto) {
 
       if(cProto === Object.prototype) return;
@@ -2380,6 +2494,37 @@
       if (!kMap.get(cProto)) kMap.set(cProto, `protoKey0_${Math.floor(Math.random() * 314159265359 + 314159265359).toString(36)}_${Date.now()}`);
       cProto[kMap.get(cProto)] = true;
       // debugger;
+
+      if (FIX_LAST_HOST_ELEMENT_LEAKAGE) {
+        // YouTube: (h) => { h && (e.prototype.hostElement = h); var H = new e; H.root = H; H.hostElement = h; return H }
+        // The value on the prototype is only for the constructor.
+        const pd = Object.getOwnPropertyDescriptor(cProto, 'hostElement');
+        if (pd && pd.value instanceof Node && pd.configurable && cProto.constructor.prototype === cProto) {
+          let wr = mWeakRef(pd.value);
+          Object.defineProperty(cProto, 'hostElement', {
+            get() {
+              return kRef(wr);
+            },
+            set(nv) {
+              if (this === cProto) {
+                wr = nv ? mWeakRef(nv) : null;
+              } else {
+                Object.defineProperty(this, 'hostElement', { value: nv, writable: true, enumerable: true, configurable: true });
+              }
+              return true;
+            },
+            enumerable: true,
+            configurable: true
+          });
+        }
+      }
+
+      if (FIX_UNLOAD_CALLBACK_LEAKAGE) {
+        const is = (Object.getOwnPropertyDescriptor(cProto, 'is') || 0).value; // the getter of some prototypes throws error
+        if (typeof is === 'string' && is.includes('-ad-') && typeof cProto.ready === 'function') fixUnloadCallback(cProto);
+      }
+
+      if (FIX_VISIBILITY_HANDLERS_LEAKAGE && typeof cProto.configureVisibilityObserver_ === 'function') fixVisibilityHandlers(cProto);
 
       if (FIX_SHADY_METHODS && cProto.appendChild && cProto.cloneNode && cProto.contains && cProto.getRootNode && cProto.insertBefore && cProto.querySelector && cProto.querySelectorAll && cProto.removeAttribute && cProto.removeChild && cProto.replaceChild && cProto.setAttribute && cProto.is === undefined && !(cProto instanceof Node)) {
         if (!cProto.krmv757) {
@@ -5604,6 +5749,47 @@
     let byPassVal = null;
     let byPassCount = 0;
     let mmw = new Set();
+
+    const sharedAccessors = Symbol();
+    const noSharedAccessors = new Set();
+
+    /**
+     * YouTube: a.hasOwnProperty(b) || Object.defineProperty(a, b, { get() { ... this.polymerController[b] ... }, set(d) { ... } })
+     * The getters & setters only work with `this`, but they keep `a`. Therefore they are taken from a blank element instead of an element on the page.
+     */
+    const shareAccessors = (element) => {
+      const eProto = Reflect.getPrototypeOf(element);
+      eProto[sharedAccessors] = noSharedAccessors;
+      const cnt = element.polymerController;
+      if (!cnt || cnt === element || !element.loggingStatus) return;
+      const blank = document.createElement(element.localName);
+      if (Reflect.getPrototypeOf(blank) !== eProto) return;
+      const shared = new Set();
+      const descriptors = Object.getOwnPropertyDescriptors(blank);
+      for (const prop in descriptors) {
+        const { get, set } = descriptors[prop];
+        if (get && set) {
+          if (!reflectApply(f, eProto, [prop])) {
+            Object.defineProperty(eProto, prop, { get, set, enumerable: false, configurable: true });
+            shared.add(prop);
+          }
+        } else if (descriptors[prop].configurable && prop !== 'is') {
+          delete blank[prop];
+        }
+      }
+      eProto[sharedAccessors] = shared;
+    };
+
+    const countElement = (element, eProto) => {
+      let o = eProto[sharedAccessors];
+      if (!o || !reflectApply(f, eProto, [sharedAccessors])) o = eProto[sharedAccessors] = { count: 0, last: null };
+      if (o.last && kRef(o.last) === element) return;
+      o.last = mWeakRef(element);
+      if (++o.count === 3) {
+        Promise.resolve(element).then(shareAccessors).catch(console.warn);
+      }
+    };
+
     HTMLElement_.prototype.hasOwnProperty = function (prop) {
       if (arguments.length !== 1) return reflectApply(f, this, arguments);
       if (byPassVal !== null && typeof prop === 'string') {
@@ -5614,6 +5800,15 @@
         }
         PROP_OverReInclusion_DEBUGLOG && mmw.add(prop);
 
+      }
+      if (SHARE_COMPONENT_ACCESSORS && typeof prop === 'string') {
+        const shared = this[sharedAccessors];
+        if (shared instanceof Set) {
+          if (shared.has(prop)) return true;
+        } else {
+          const eProto = Reflect.getPrototypeOf(this);
+          if (eProto !== HTMLElement_.prototype) countElement(this, eProto);
+        }
       }
       return this.hasOwnProperty72(prop);
     };
@@ -5801,6 +5996,52 @@
       if (config && config.EXPERIMENT_FLAGS) {
         config.EXPERIMENT_FLAGS.web_ensure_monotonic_history_timestamps = true;
         console.log('[yt-js-engine-tamer] web_ensure_monotonic_history_timestamps fix applied');
+        return true;
+      }
+    }).obtain();
+  }
+
+  FIX_DOM_REPEAT_TEMPLATE_LEAKAGE && whenCEDefined('dom-repeat').then(() => {
+    // YouTube: templateInfo.templatizeInstanceClass is created once for each template.
+    // Its forwardHostProp & notifyInstanceProp keep the dom-repeat which creates the class. Let a blank dom-repeat create it.
+    const proto = customElements.get('dom-repeat').prototype;
+    const ensureTemplatized = proto.__ensureTemplatized;
+    if (typeof ensureTemplatized !== 'function' || ensureTemplatized.length !== 0) return;
+
+    const createTemplateClass = (owner) => {
+      const template = owner._templateInfo ? null : owner.querySelector('template');
+      const templateInfo = (template || owner)._templateInfo;
+      if (!templateInfo || templateInfo.templatizeInstanceClass) return;
+      const blank = document.createElement('dom-repeat');
+      const source = template ? blank.appendChild(document.createElement('template')) : blank;
+      source._templateInfo = templateInfo;
+      source.__dataHost = (template || owner).__dataHost;
+      blank.as = owner.as;
+      blank.indexAs = owner.indexAs;
+      blank.itemsIndexAs = owner.itemsIndexAs;
+      blank.mutableData = owner.mutableData;
+      reflectApply(ensureTemplatized, blank, []);
+      blank.__ctor = blank.template = source.__templatizeOwner = source.__dataHost = null;
+    };
+
+    proto.__ensureTemplatized = function () {
+      if (!this.__ctor) {
+        try {
+          createTemplateClass(this);
+        } catch (e) {
+          console.warn('[yt-js-engine-tamer] FIX_DOM_REPEAT_TEMPLATE_LEAKAGE', e);
+        }
+      }
+      return reflectApply(ensureTemplatized, this, arguments);
+    };
+  }).catch(console.warn);
+
+  if (FIX_STAMPER_CACHE_LEAKAGE) {
+    observablePromise(() => {
+      const config = (win.yt || 0).config_ || (win.ytcfg || 0).data_ || 0;
+      if (config && config.EXPERIMENT_FLAGS) {
+        config.EXPERIMENT_FLAGS.web_stamper_release_mutation_cache_on_unmount = true;
+        console.log('[yt-js-engine-tamer] web_stamper_release_mutation_cache_on_unmount fix applied');
         return true;
       }
     }).obtain();
