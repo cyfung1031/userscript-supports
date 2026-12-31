@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube: Audio Only
-// @version             2.4.0
+// @version             2.4.1
 // @description         No Video Streaming
 // @namespace           UserScript
 // @author              CY Fung
@@ -31,6 +31,22 @@
 (async function () {
     'use strict';
 
+    const FIX_STARTUP_ERROR = true;
+    const FIX_CHAT_ROUTE = true;
+    const FIX_VIDEO_ID = true;
+    const FIX_NAVIGATION_PREFS = true;
+    const FIX_STICKY_PREFS = true;
+    const FIX_SEARCH_SHORTCUT = true;
+    const FIX_LIVE_PROMPT = true;
+    const FIX_MOBILE_LABEL = true;
+    const appliedFixes = new Set();
+    const logFix = name => {
+        if (!appliedFixes.has(name)) {
+            appliedFixes.add(name);
+            console.log(`[yt-audio-only] ${name} fix applied`);
+        }
+    };
+
 
     const defaultPolicy = (typeof trustedTypes !== 'undefined' && trustedTypes.defaultPolicy) || { createHTML: s => s };
     function createHTML(s) {
@@ -46,6 +62,10 @@
 
     if (trustHTMLErr) {
         console.log(`trustHTMLErr`, trustHTMLErr);
+        if (FIX_STARTUP_ERROR) {
+            logFix('FIX_STARTUP_ERROR');
+            throw trustHTMLErr;
+        }
         trustHTMLErr(); // exit userscript
     }
 
@@ -102,6 +122,10 @@
 
 
 
+    if (FIX_CHAT_ROUTE && location.pathname === '/live_chat_replay') {
+        logFix('FIX_CHAT_ROUTE');
+        return;
+    }
     if (location.pathname === '/live_chat' || location.pathname === 'live_chat_replay') return;
     
     const winAddEventListener = typeof unsafeWindow === "object" ? unsafeWindow.addEventListener.bind(unsafeWindow) : window.addEventListener.bind(window);
@@ -121,6 +145,18 @@
         // let debugFlg002 = false;
         // let globalPlayer = null;
         const SHOW_VIDEO_STATIC_IMAGE = true;
+        const FIX_VIDEO_MIME_SELECTION = true;
+        const FIX_FAKE_SB_FACTORY_FALLBACK = true;
+        const FIX_FAKE_SB_OPERATIONS = true;
+        const FIX_FAKE_SB_LIFECYCLE = true;
+        const FIX_FAKE_SB_EVENTS = true;
+        const FIX_RETRY_GUARD = true;
+        const appliedFixes = new Set();
+        const reportFix = name => {
+            if (appliedFixes.has(name)) return;
+            appliedFixes.add(name);
+            console.log(`[yt-audio-only] ${name} fix applied`);
+        };
         const FIX_LIVE_HEARTBEAT = true; // YouTube supplies a live heartbeat interval that the override must preserve.
         let liveHeartbeatFixApplied = false;
         // e03ac44d (2026-12-31): manifestless live sync waits for video sequences.
@@ -142,6 +178,17 @@
         // _yt_player may become available after the first deviceIsAudioOnly assignment.
         const FIX_PREPARE_PLAYER = true;
         let preparePlayerFixApplied = false;
+        const FIX_XHR_SCOPE = true;
+        let xhrScopeFixApplied = false;
+        const FIX_MOBILE_LISTENERS = true;
+        const FIX_MOBILE_RECOVERY = true;
+        const FIX_MOBILE_THUMBNAIL = true;
+        const FIX_EMBED_DISCOVERY = true;
+        const FIX_ARTWORK_CACHE = true;
+        const FIX_DIAGNOSTICS = true;
+        let mobileListenersFixApplied = false;
+        let mobileRecoveryFixApplied = false;
+        let mobileThumbnailFixApplied = false;
 
         if (typeof AbortSignal === 'undefined') throw new DOMException("Please update your browser.", "NotSupportedError");
 
@@ -249,16 +296,23 @@
 
         const generalRegister = (prop, symbol, checker, pg) => {
             const objSet = new Set();
+            const original = Object.getOwnPropertyDescriptor(Object.prototype, prop);
+            let trap;
+            const removeTrap = () => {
+                if (Object.getOwnPropertyDescriptor(Object.prototype, prop)?.get !== trap) return;
+                if (original) Object.defineProperty(Object.prototype, prop, original);
+                else delete Object.prototype[prop];
+            };
             let done = false;
             const f = (o) => {
                 const ct = o.constructor;
                 const proto = ct.prototype;
                 if (!done && proto && ct !== Function && ct !== Object && checker(proto)) {
                     done = true;
-                    delete Object.prototype[prop];
-                    objSet.delete(proto);
-                    objSet.delete(o);
-                    for (const obj of objSet) {
+                    removeTrap();
+                    for (const ref of objSet) {
+                        const obj = ref.deref();
+                        if (!obj || obj === proto || obj === o) continue;
                         obj[prop] = obj[symbol];
                         delete obj[symbol];
                     }
@@ -268,21 +322,22 @@
                 }
                 return false;
             };
-            Object.defineProperty(Object.prototype, prop, {
-                get() {
+            trap = function () {
                     const p = f(this);
                     if (p) {
-                        return p[prop];
+                        return reflectApply(pg.get, this, []);
                     } else {
                         return this[symbol];
                     }
-                },
+                };
+            Object.defineProperty(Object.prototype, prop, {
+                get: trap,
                 set(nv) {
                     const p = f(this);
                     if (p) {
-                        p[prop] = nv;
+                        reflectApply(pg.set, this, [nv]);
                     } else {
-                        objSet.add(this);
+                        if (typeof WeakRef === 'function') objSet.add(new WeakRef(this));
                         this[symbol] = nv;
                     }
                     return true;
@@ -290,6 +345,10 @@
                 enumerable: false,
                 configurable: true
             });
+            setTimeout(() => {
+                if (!done) removeTrap();
+                objSet.clear();
+            }, 30000);
 
         };
 
@@ -472,6 +531,12 @@
         }
 
         const staticImageMap = new Map();
+        const cacheStaticImage = (id, url) => {
+            if (FIX_ARTWORK_CACHE && !staticImageMap.has(id) && staticImageMap.size >= 64) {
+                staticImageMap.delete(staticImageMap.keys().next().value);
+            }
+            staticImageMap.set(id, url);
+        };
 
         const delayedUpdateStaticImage = (target) => {
 
@@ -518,7 +583,7 @@
                         thumbnailUrl = getThumbnailUrlFromThumbnails(thumbnails);
 
                         if (videoId && thumbnailUrl && typeof thumbnailUrl === 'string' && videoId === videoDetails.videoId ) {
-                            staticImageMap.set(videoId, thumbnailUrl);
+                            cacheStaticImage(videoId, thumbnailUrl);
                         }
 
                     }
@@ -594,6 +659,8 @@
 
         let clickLockFn = null;
         let clickTarget = null;
+        let cancelMobileRecovery = null;
+        let mobileRecoveryGeneration = 0;
         if (location.origin === 'https://m.youtube.com') {
 
             EventTarget.prototype.addEventListener322 = EventTarget.prototype.addEventListener;
@@ -608,7 +675,12 @@
                 // } else if (evt === 'video-data-change') {
                 // } else if (evt === 'player-state-change') {
                 // } else
-                if (evt === 'player-autonav-pause' || evt === 'visibilitychange') {
+                if (FIX_MOBILE_LISTENERS && (evt === 'player-autonav-pause' || evt === 'visibilitychange')) {
+                    if (!mobileListenersFixApplied) {
+                        mobileListenersFixApplied = true;
+                        console.log('[yt-audio-only] FIX_MOBILE_LISTENERS fix applied');
+                    }
+                } else if (evt === 'player-autonav-pause' || evt === 'visibilitychange') {
                     evt += 'y'
                     fn = dummyFn;
                 } else if (evt === 'click' && (this.id === 'movie_player' || this.id === 'masthead-player')) {
@@ -635,7 +707,26 @@
                     }
                     open(method, url, ...args) {
                         let skip = false;
-                        if (!url || typeof url !== 'string') skip = true;
+                        if (FIX_XHR_SCOPE) {
+                            let parsed;
+                            try {
+                                if (typeof url === 'string' || url instanceof URL) parsed = new URL(url, location.href);
+                            } catch (error) {
+                                console.warn('[yt-audio-only] Could not classify XHR URL', error);
+                            }
+                            if (parsed && (parsed.protocol === 'https:' || parsed.protocol === 'http:')) {
+                                const host = parsed.hostname;
+                                const youtube = host === 'youtube.com' || host.endsWith('.youtube.com');
+                                const ads = host === 'doubleclick.net' || host.endsWith('.doubleclick.net');
+                                skip = ads || (youtube && (parsed.pathname.startsWith('/pagead/') ||
+                                    parsed.pathname === '/ptracking' || parsed.pathname.startsWith('/ptracking/') ||
+                                    parsed.pathname === '//'));
+                            }
+                            if (!xhrScopeFixApplied) {
+                                xhrScopeFixApplied = true;
+                                console.log('[yt-audio-only] FIX_XHR_SCOPE fix applied');
+                            }
+                        } else if (!url || typeof url !== 'string') skip = true;
                         else if (typeof url === 'string') {
                             let turl = url[0] === '/' ? `.youtube.com${url}` : `${url}`;
                             if (turl.includes('googleads') || turl.includes('doubleclick.net')) {
@@ -683,10 +774,14 @@
                 return typeof p.onStateChange === 'function' && typeof p.dispose === 'function' && typeof p.hide === 'undefined' && typeof p.show === 'undefined' && typeof p.isComplete === 'undefined' && typeof p.getDuration === 'undefined'
             }, {
                 get() {
-                    if ('logger' in this && 'policy' in this && 'xhr' && this) {
+                    if ('logger' in this && 'policy' in this && (!FIX_RETRY_GUARD || 'xhr' in this)) {
                         if (this.errorMessage && typeof this.errorMessage === 'string' && this.errorMessage.includes('XMLHttpRequest') && this.errorMessage.includes('Invalid URL')) { // "SyntaxError_Failed to execute 'open' on 'XMLHttpRequest': Invalid URL"
                             // OKAY !
                             console.log('canRetry05 - ', this.errorMessage)
+                            if (FIX_RETRY_GUARD) {
+                                reportFix('FIX_RETRY_GUARD');
+                                return false;
+                            }
                             return f7;
                         }
                         // console.log(this)
@@ -741,6 +836,113 @@
             let restoreLiveGate = null;
             let liveGateWarningReported = false;
             let liveGateFixApplied = false;
+            let inlineGateApp = null;
+            let restoreInlineGate = null;
+
+            const clearInlineGate = () => {
+                if (restoreInlineGate) restoreInlineGate();
+                restoreInlineGate = null;
+                inlineGateApp = null;
+            };
+
+            const updateInlineGate = (app) => {
+                if (!FIX_LIVE_AUDIO_GATE) return false;
+                if (app !== inlineGateApp) clearInlineGate();
+                if (!app) return false;
+                const values = Object.values(Object.getOwnPropertyDescriptors(app)).map(descriptor => descriptor.value);
+                if (restoreInlineGate && (restoreInlineGate.target === app || values.includes(restoreInlineGate.target))) return true;
+                if (restoreInlineGate) clearInlineGate();
+                const source = fn => Function.prototype.toString.call(fn).replace(/\s/g, '');
+                const ownValue = (object, key) => object && (typeof object === 'object' || typeof object === 'function')
+                    ? Object.getOwnPropertyDescriptor(object, key)?.value : undefined;
+                for (const target of [app, ...values]) {
+                if (!target || typeof target !== 'object' || Array.isArray(target) || ArrayBuffer.isView(target)) continue;
+                let controllerKey = Object.getOwnPropertyNames(target).find(key => {
+                    const controller = ownValue(target, key);
+                    return (ownValue(controller, 'loader') === target || ownValue(controller, 'loader') === app) &&
+                        ownValue(controller, 'audioTrack') && ownValue(controller, 'videoTrack') && ownValue(controller, 'policy');
+                });
+                if (target !== app && controllerKey === undefined) continue;
+                const seenKeys = new Set();
+                for (let proto = target; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+                for (const key of Object.getOwnPropertyNames(proto)) {
+                    if (seenKeys.has(key)) continue;
+                    seenKeys.add(key);
+                    const native = Object.getOwnPropertyDescriptor(proto, key)?.value;
+                    if (typeof native !== 'function') continue;
+                    const gate = source(native).match(
+                        /if\(([$\w]+)\.([$\w]+)!==0&&([$\w]+)===\1\.audioTrack\)\{if\(\1\.policy\.([$\w]+)\)\{([$\w]+)=\1\.videoTrack\.([$\w]+)\(\5\)\|\|\1\.videoTrack\.\6\(\5\+1\);break/
+                    );
+                    if (!gate) continue;
+                    const [, , stateKey, audioArg, policyKey, , lookupKey] = gate;
+                    const argsMatch = source(native).match(/^function\(([$\w]+),/);
+                    if (!argsMatch || argsMatch[1] !== audioArg) continue;
+                    const own = Object.getOwnPropertyDescriptor(target, key);
+                    const wrapped = function () {
+                        if (this !== target) return reflectApply(native, this, arguments);
+                        if (controllerKey === undefined || ownValue(ownValue(this, controllerKey), 'audioTrack') !== arguments[0]) {
+                            const matchingKey = Object.getOwnPropertyNames(this).find(key => {
+                                const value = ownValue(this, key);
+                                return ownValue(value, 'audioTrack') === arguments[0] && ownValue(value, 'videoTrack') && ownValue(value, 'policy');
+                            });
+                            if (matchingKey !== undefined) controllerKey = matchingKey;
+                        }
+                        const controller = controllerKey !== undefined && ownValue(this, controllerKey);
+                        const video = controller?.videoTrack;
+                        const audio = controller?.audioTrack;
+                        const info = ownValue(ownValue(video, 'va'), 'info') || ownValue(ownValue(video, 'ra'), 'info');
+                        if (!controller || audio !== arguments[0] || controller[stateKey] === 0 || !controller.policy[policyKey] ||
+                            info?.id !== '0' || info.mimeType !== 'fakesb') return reflectApply(native, this, arguments);
+                        const videoLookup = video[lookupKey];
+                        const audioLookup = audio?.[lookupKey];
+                        const isLookup = fn => typeof fn === 'function' && (
+                            /^function\(([$\w]+)\)\{var([$\w]+);return!\(\(\2=this\[[$\w]+(?:\.[$\w]+)*\[\d+\]\]\)==null\|\|!\2(\[[$\w]+(?:\.[$\w]+)*\[\d+\]\])\(\1\)\)\|\|this\[[$\w]+(?:\.[$\w]+)*\[\d+\]\]\3\(\1\)\}$/.test(source(fn)) ||
+                            /returnthis(?:\.[$\w]+|\[[$\w]+(?:\.[$\w]+)*\[\d+\]\])\.has\(([$\w]+)\)/.test(source(fn)) ||
+                            /^function\(([$\w]+)\)\{returnthis(?:\.[$\w]+|\[[$\w]+(?:\.[$\w]+)*\[\d+\]\])(?:\(\))?\.some\(function\(([$\w]+)\)\{return\2(?:\.info|\[[$\w]+(?:\.[$\w]+)*\[\d+\]\])(?:\.[$\w]+|\[[$\w]+(?:\.[$\w]+)*\[\d+\]\])===\1\}\)\}$/.test(source(fn))
+                        );
+                        if (!isLookup(videoLookup) || !isLookup(audioLookup)) return reflectApply(native, this, arguments);
+                        const previous = Object.getOwnPropertyDescriptor(video, lookupKey);
+                        const lookup = function () {
+                            const result = reflectApply(videoLookup, this, arguments);
+                            if (result !== false || this !== video || reflectApply(audioLookup, audio, arguments) !== true) return result;
+                            if (!liveGateFixApplied) {
+                                liveGateFixApplied = true;
+                                console.log('[yt-audio-only] FIX_LIVE_AUDIO_GATE fix applied');
+                            }
+                            return true;
+                        };
+                        try {
+                            Object.defineProperty(video, lookupKey, { configurable: true, writable: true, value: lookup });
+                        } catch (error) {
+                            return reflectApply(native, this, arguments);
+                        }
+                        try {
+                            return reflectApply(native, this, arguments);
+                        } finally {
+                            if (video[lookupKey] === lookup) {
+                                if (previous) Object.defineProperty(video, lookupKey, previous);
+                                else delete video[lookupKey];
+                            }
+                        }
+                    };
+                    try {
+                        Object.defineProperty(target, key, { configurable: true, writable: true, value: wrapped });
+                    } catch (error) {
+                        continue;
+                    }
+                    inlineGateApp = app;
+                    restoreInlineGate = () => {
+                        if (ownValue(target, key) !== wrapped) return;
+                        if (own) Object.defineProperty(target, key, own);
+                        else delete target[key];
+                    };
+                    restoreInlineGate.target = target;
+                    return true;
+                }
+                }
+                }
+                return false;
+            };
 
             const clearLiveGate = () => {
                 if (restoreLiveGate) restoreLiveGate();
@@ -834,6 +1036,7 @@
             };
 
             window.addEventListener('pagehide', clearLiveGate);
+            window.addEventListener('pagehide', clearInlineGate);
 
 
             let key_L1 = ''; // playerDap -> internalDap
@@ -931,7 +1134,8 @@
                 }
 
 
-                updateLiveGate(key_nS && internalApp ? internalApp[key_nS] : null);
+                if (!updateInlineGate(internalApp)) updateLiveGate(key_nS && internalApp ? internalApp[key_nS] : null);
+                else clearLiveGate();
 
                 if (!internalAppPTDone) {
                     const proto = internalApp ? internalApp.__proto__ : null;
@@ -1365,15 +1569,17 @@
                                 if (isIterable(adPlacements)) adPlacements.length = 0;
                                 if (isIterable(adSlots)) adSlots.length = 0;
 
-                                lastRecord.length = 0;
-                                lastRecord.push(...[p, C, V, N, H]);
-                                console.log('lastRecord 03022', [...lastRecord])
+                                if (!FIX_DIAGNOSTICS) {
+                                    lastRecord.length = 0;
+                                    lastRecord.push(...[p, C, V, N, H]);
+                                    console.log('lastRecord 03022', [...lastRecord]);
+                                }
                                 const videoDetails = ((p || 0).raw_player_response || 0).videoDetails || 0;
                                 if (videoDetails) {
                                     const thumbnails = (videoDetails.thumbnail || 0).thumbnails || 0;
                                     const url = thumbnails ? getThumbnailUrlFromThumbnails(thumbnails) : '';
                                     const videoId = videoDetails.videoId;
-                                    videoId && url && typeof url === 'string' && typeof videoId === 'string' && staticImageMap.set(videoId, url);
+                                    videoId && url && typeof url === 'string' && typeof videoId === 'string' && cacheStaticImage(videoId, url);
                                     // console.log('staticImageMap set', videoId, url);
                                 }
                                 dirtyMark = 1 | 2 | 4 | 8;
@@ -1625,7 +1831,8 @@
         })();
 
 
-        if (location.origin === 'https://www.youtube.com') {
+        if (location.origin === 'https://www.youtube.com' || (FIX_EMBED_DISCOVERY &&
+            location.origin === 'https://www.youtube-nocookie.com' && location.pathname.startsWith('/embed/'))) {
 
 
 
@@ -1634,9 +1841,9 @@
                 // youtube embed
 
                 const embedConfigFix = (async () => {
-                    while (true) {
+                    for (let attempt = 0; !FIX_EMBED_DISCOVERY || attempt < 100; attempt++) {
                         const config_ = typeof yt !== 'undefined' ? (yt || 0).config_ : 0;
-                        if (config_) {
+                        if (config_ && (!FIX_EMBED_DISCOVERY || config_.WEB_PLAYER_CONTEXT_CONFIGS?.WEB_PLAYER_CONTEXT_CONFIG_ID_EMBEDDED_PLAYER)) {
                             ytConfigFix(config_);
                             break;
                         }
@@ -1752,17 +1959,21 @@
 
                     let loadImage = 0;
 
-                    setInterval(() => {
+                    const retryImage = () => {
                         if (loadImage > 0) {
                             loadImage--;
                             let t0 = nd2;
                             loadStaticImage();
                             if (t0 !== nd2 && nd2) loadImage = 0;
+                            if (FIX_EMBED_DISCOVERY && loadImage > 0) setTimeout(retryImage, 500);
                         }
-                    }, 500);
+                    };
+                    if (!FIX_EMBED_DISCOVERY) setInterval(retryImage, 500);
                     document.addEventListener("loadedmetadata", (ev) => {
                         if (ev.target instanceof HTMLMediaElement) {
+                            const wasIdle = loadImage === 0;
                             loadImage = 8;
+                            if (FIX_EMBED_DISCOVERY && wasIdle) setTimeout(retryImage, 500);
                         }
                     }, true);
 
@@ -1962,6 +2173,27 @@
 
 
                 if (SHOW_VIDEO_STATIC_IMAGE) {
+                    if (FIX_MOBILE_THUMBNAIL) {
+                        try {
+                            const data = JSON.parse(scriptText);
+                            const pending = [data];
+                            for (let count = 0; pending.length && count < 10000 && !thumbnailUrl; count++) {
+                                const item = pending.pop();
+                                if (!item || typeof item !== 'object') continue;
+                                const value = item.thumbnailUrl;
+                                const candidates = Array.isArray(value) ? value : [value];
+                                thumbnailUrl = candidates.find(v => typeof v === 'string' &&
+                                    (v.startsWith('https://') || v.startsWith('http://'))) || '';
+                                if (!thumbnailUrl) pending.push(...Object.values(item).filter(v => v && typeof v === 'object'));
+                            }
+                            if (!mobileThumbnailFixApplied) {
+                                mobileThumbnailFixApplied = true;
+                                console.log('[yt-audio-only] FIX_MOBILE_THUMBNAIL fix applied');
+                            }
+                        } catch (error) {
+                            console.warn('[yt-audio-only] Could not parse mobile artwork metadata', error);
+                        }
+                    } else {
                     console.log('STx01')
 
                     let idx1 = scriptText.indexOf('"thumbnailUrl"');
@@ -2005,6 +2237,7 @@
 
                     }
                     console.log('STx02', thumbnailUrl);
+                    }
 
                     if (thumbnailUrl && typeof thumbnailUrl === 'string') {
                         html5Container.style.setProperty('--audio-only-thumbnail-image', `url(${thumbnailUrl})`);
@@ -2078,6 +2311,9 @@
 
             winAddEventListener('state-navigateend', async (evt) => {
 
+                const generation = ++mobileRecoveryGeneration;
+                if (FIX_MOBILE_RECOVERY && cancelMobileRecovery) cancelMobileRecovery();
+
                 delayPn(200).then(() => {
                     if (!getAppJSON()) {
                         console.log('[mobile youtube audio only] getAppJSON fails.', document.querySelectorAll('script[type="application/ld+json"]').length);
@@ -2095,21 +2331,40 @@
 
                         if (a.muted === true && a.__spfgs__ !== true && a.paused === true && a.networkState === 0 && a.readyState === 0) {
 
+                            const player = clickTarget;
+                            const handler = clickLockFn;
                             const pr = new Promise(resolve => {
-
-                                document.addEventListener('player-state-change', resolve, { once: true, passive: true, capture: false });
-
-                            }).then();
+                                if (!FIX_MOBILE_RECOVERY) {
+                                    document.addEventListener('player-state-change', resolve, { once: true, passive: true, capture: false });
+                                    return;
+                                }
+                                let timer;
+                                const finish = result => {
+                                    clearTimeout(timer);
+                                    document.removeEventListener('player-state-change', onState);
+                                    if (cancelMobileRecovery === cancel) cancelMobileRecovery = null;
+                                    resolve(result);
+                                };
+                                const onState = event => { if (event.target === player) finish(true); };
+                                const cancel = () => finish(false);
+                                cancelMobileRecovery = cancel;
+                                document.addEventListener('player-state-change', onState);
+                                timer = setTimeout(cancel, 5000);
+                            });
 
                             reflectApply(clickLockFn, clickTarget, [mockEvent({ type: 'click', target: clickTarget, detail: 1 })]);
                             await delayPn(1);
+
+                            if (FIX_MOBILE_RECOVERY && (generation !== mobileRecoveryGeneration || !a.isConnected || clickTarget !== player || clickLockFn !== handler)) return;
 
                             if (a.muted === false && a.__spfgs__ !== true && a.paused === true && a.networkState === 0 && a.readyState === 0) {
                                 reflectApply(clickLockFn, clickTarget, [mockEvent({ type: 'click', target: clickTarget, detail: 1 })]);
                                 await delayPn(1);
                             }
 
-                            delayRun(pr);
+                            if (FIX_MOBILE_RECOVERY) {
+                                delayRun(pr, generation, player, handler).catch(error => console.warn('[yt-audio-only] Mobile recovery failed', error));
+                            } else delayRun(pr);
 
                         }
 
@@ -2289,14 +2544,21 @@
 
 
 
-            async function delayRun(pr) {
+            async function delayRun(pr, generation, player, handler) {
 
                 let q = document.querySelector('#movie_player') || document.querySelector('#masthead-player');
                 if (!q) return;
                 let a = document.querySelector('.video-stream.html5-main-video');
                 if (!a) return;
 
-                await pr.then();
+                const ready = await pr.then();
+                const current = () => generation === mobileRecoveryGeneration && a.isConnected &&
+                    q === player && clickTarget === player && clickLockFn === handler;
+                if (FIX_MOBILE_RECOVERY && (!ready || !current())) return;
+                if (FIX_MOBILE_RECOVERY && !mobileRecoveryFixApplied) {
+                    mobileRecoveryFixApplied = true;
+                    console.log('[yt-audio-only] FIX_MOBILE_RECOVERY fix applied');
+                }
 
                 if (fa !== 1) {
                     return;
@@ -2319,7 +2581,9 @@
                 if (a.paused === true && a.muted === false && a.networkState === 2 && a.readyState === 0) {
 
                     if (typeof clickTarget.seekToLiveHead === 'function') await clickTarget.seekToLiveHead();
+                    if (FIX_MOBILE_RECOVERY && !current()) return;
                     if (typeof clickTarget.isAtLiveHead === 'function' && (await clickTarget.isAtLiveHead()) === true) {
+                        if (FIX_MOBILE_RECOVERY && !current()) return;
                         if (typeof clickTarget.seekToStreamTime === 'function') await clickTarget.seekToStreamTime();
                     }
                 }
@@ -2338,9 +2602,16 @@
 
         let prepared = false;
         let preparePlayerPending = false;
+        function hasPlayerCapabilities(registry) {
+            return !!registry && typeof registry === 'object' && Object.values(registry).some(value => {
+                const proto = typeof value === 'function' && value.prototype;
+                return proto && ((typeof proto.setData === 'function' && typeof proto.getAudioTrack === 'function') ||
+                    (typeof proto.clone === 'function' && typeof proto.get === 'function' && typeof proto.set === 'function'));
+            });
+        }
         function prepare() {
             if (prepared) return;
-            if (FIX_PREPARE_PLAYER && (!window._yt_player || typeof window._yt_player !== 'object')) {
+            if (FIX_PREPARE_PLAYER && !hasPlayerCapabilities(window._yt_player)) {
                 preparePlayerPending = true;
                 return;
             }
@@ -2348,7 +2619,7 @@
             prepared = true;
 
 
-            if (!window.__YtAudioDataSetFix__ && typeof _yt_player !== 'undefined' && _yt_player && typeof _yt_player === 'object') {
+            if (typeof _yt_player !== 'undefined' && _yt_player && typeof _yt_player === 'object') {
 
                 for (const [k, v] of Object.entries(_yt_player)) {
                     const p = typeof v === 'function' ? v.prototype : 0;
@@ -2523,14 +2794,17 @@
             // logging floods the console (this was the "continuous logging"
             // that exposed the issue). A throttled summary (below) gives
             // visibility without the flood; flip to true only for deep debug.
-            const FAKE_SB_DEBUG = true;
+            const FAKE_SB_DEBUG = !FIX_DIAGNOSTICS;
             // Throttled one-line summary (at most once per interval) so you
             // can still see that video bytes are being dropped without spam.
-            const FAKE_SB_SUMMARY = true;
+            const FAKE_SB_SUMMARY = !FIX_DIAGNOSTICS;
             const FAKE_SB_SUMMARY_INTERVAL_MS = 5000;
             // Monotonic id so multiple stubs (e.g. format switches) can be
             // told apart in the console.
             let fakeSbCounter = 0;
+            const audioBuffers = new WeakMap();
+            const fakeBuffers = new WeakMap();
+            const warnedFactory = new WeakSet();
 
             function makeFakeVideoSourceBuffer(mimeType, mediaSource) {
                 const sbId = ++fakeSbCounter;
@@ -2550,6 +2824,7 @@
                 let isUpdating = false;
                 let isRemoving = false;
                 let operationGeneration = 0;
+                let activeOperation = null;
                 let currentMode = 'segments';
                 let tsOffset = 0;
                 let windowStart = 0;
@@ -2636,6 +2911,10 @@
 
                 const getAudioSibling = () => {
                     try {
+                        if (FIX_FAKE_SB_LIFECYCLE) {
+                            const sibling = audioBuffers.get(mediaSource);
+                            return sibling && Array.from(mediaSource.sourceBuffers).includes(sibling) ? sibling : null;
+                        }
                         if (mediaSource && mediaSource.__ytAOAudioSB__) {
                             return mediaSource.__ytAOAudioSB__;
                         }
@@ -2726,7 +3005,7 @@
 
                     const ev = makeEvent(type);
 
-                    const directHandler = fake[`on${type}`];
+                    const directHandler = FIX_FAKE_SB_EVENTS ? null : fake[`on${type}`];
                     if (typeof directHandler === 'function') {
                         try {
                             reflectApply(directHandler, fake, [ev]);
@@ -2755,7 +3034,7 @@
                     }
 
                     isUpdating = true;
-                    if (FIX_FAKE_SB_ABORT) {
+                    if (FIX_FAKE_SB_ABORT || FIX_FAKE_SB_OPERATIONS) {
                         operationGeneration++;
                         isRemoving = methodName === 'remove';
                     }
@@ -2767,9 +3046,15 @@
                         triggerEvent('updatestart');
 
                         queueTask(() => {
-                            if (FIX_FAKE_SB_ABORT && generation !== operationGeneration) return;
+                            if ((FIX_FAKE_SB_ABORT || FIX_FAKE_SB_OPERATIONS) && generation !== operationGeneration) return;
                             isUpdating = false;
                             isRemoving = false;
+                            if (FIX_FAKE_SB_OPERATIONS && activeOperation?.generation === generation) {
+                                const operation = activeOperation;
+                                activeOperation = null;
+                                operation.resolve();
+                                reportFix('FIX_FAKE_SB_OPERATIONS');
+                            }
                             triggerEvent('update');
                             triggerEvent('updateend');
                             maybePrintSummary();
@@ -2778,10 +3063,21 @@
                 };
 
                 const _add = eventTarget.addEventListener.bind(eventTarget);
+                const listenerWrappers = new WeakMap();
+                const listenerKey = (type, options) => `${type}:${typeof options === 'boolean' ? options : !!options?.capture}`;
                 fake.addEventListener = function (type, handler, options) {
                     if (stats.listeners[type] !== undefined) stats.listeners[type]++;
                     dlog('addEventListener', type, 'count:', stats.listeners[type]);
-                    return _add(type, handler, options);
+                    if (!FIX_FAKE_SB_EVENTS || !handler || (typeof handler !== 'function' && typeof handler !== 'object')) return _add(type, handler, options);
+                    let wrappers = listenerWrappers.get(handler);
+                    if (!wrappers) listenerWrappers.set(handler, wrappers = new Map());
+                    const key = listenerKey(type, options);
+                    if (!wrappers.has(key)) wrappers.set(key, event => {
+                        if (typeof handler === 'function') return reflectApply(handler, fake, [event]);
+                        if (typeof handler.handleEvent === 'function') return reflectApply(handler.handleEvent, handler, [event]);
+                    });
+                    reportFix('FIX_FAKE_SB_EVENTS');
+                    return _add(type, wrappers.get(key), options);
                 };
 
                 const _remove = eventTarget.removeEventListener.bind(eventTarget);
@@ -2791,7 +3087,8 @@
                     }
 
                     dlog('removeEventListener', type, 'remaining:', stats.listeners[type]);
-                    return _remove(type, handler, options);
+                    const wrapped = FIX_FAKE_SB_EVENTS && handler && listenerWrappers.get(handler)?.get(listenerKey(type, options));
+                    return _remove(type, wrapped || handler, options);
                 };
 
                 fake.dispatchEvent = function (evt) {
@@ -2926,12 +3223,18 @@
                     Object.defineProperty(fake, `on${type}`, {
                         get: () => internalValue,
                         set: (fn) => {
-                            internalValue = typeof fn === 'function' ? fn : null;
+                            const next = typeof fn === 'function' ? fn : null;
+                            if (FIX_FAKE_SB_EVENTS && !internalValue && next) _add(type, direct);
+                            if (FIX_FAKE_SB_EVENTS && internalValue && !next) _remove(type, direct);
+                            internalValue = next;
                             dlog(`on${type} direct handler set:`, !!internalValue);
                         },
                         configurable: true,
                         enumerable: true
                     });
+                    function direct(event) {
+                        if (internalValue) return reflectApply(internalValue, fake, [event]);
+                    }
                 });
 
                 fake.appendBuffer = function (buf) {
@@ -2980,6 +3283,11 @@
                         if (isUpdating) {
                             operationGeneration++;
                             isUpdating = false;
+                            if (FIX_FAKE_SB_OPERATIONS && activeOperation) {
+                                const operation = activeOperation;
+                                activeOperation = null;
+                                operation.reject(new DOMException('The operation was aborted.', 'AbortError'));
+                            }
                             queueTask(() => {
                                 triggerEvent('abort');
                                 triggerEvent('updateend');
@@ -2989,6 +3297,14 @@
                     }
 
                     if (isUpdating) {
+                        if (FIX_FAKE_SB_OPERATIONS) {
+                            operationGeneration++;
+                            if (activeOperation) {
+                                const operation = activeOperation;
+                                activeOperation = null;
+                                operation.reject(new DOMException('The operation was aborted.', 'AbortError'));
+                            }
+                        }
                         isUpdating = false;
                         triggerEvent('abort');
                         triggerEvent('updateend');
@@ -3023,6 +3339,11 @@
                 fake.appendBufferAsync = function (buf) {
                     dlog('appendBufferAsync called');
 
+                    if (FIX_FAKE_SB_OPERATIONS) return new Promise((resolve, reject) => {
+                        fake.appendBuffer(buf);
+                        activeOperation = { generation: operationGeneration, resolve, reject };
+                    });
+
                     return new Promise((resolve, reject) => {
                         try {
                             const done = () => {
@@ -3041,6 +3362,11 @@
                 fake.removeAsync = function (start, end) {
                     dlog('removeAsync called');
 
+                    if (FIX_FAKE_SB_OPERATIONS) return new Promise((resolve, reject) => {
+                        fake.remove(start, end);
+                        activeOperation = { generation: operationGeneration, resolve, reject };
+                    });
+
                     return new Promise((resolve, reject) => {
                         try {
                             const done = () => {
@@ -3057,6 +3383,7 @@
                 };
 
                 window.__ytAudioOnlyLastFakeSB__ = fake;
+                if (FIX_FAKE_SB_LIFECYCLE) fakeBuffers.set(fake, mediaSource);
 
                 console.log(
                     `[yt-audio-only] fake video SourceBuffer #${sbId} created for ${mimeType}; ` +
@@ -3069,7 +3396,14 @@
             if (msep && typeof msep.addSourceBuffer == 'function' && !msep.addSourceBuffer078) {
                 msep.addSourceBuffer078 = msep.addSourceBuffer;
                 msep.addSourceBuffer = function (type, ...rest) {
-                    if (typeof type === 'string' && type.includes("video/")) {
+                    const parts = typeof type === 'string' ? type.toLowerCase().split(';') : [];
+                    const mime = parts[0]?.trim() || '';
+                    const codecPart = parts.slice(1).find(part => part.trim().startsWith('codecs='));
+                    const codecs = codecPart ? codecPart.slice(codecPart.indexOf('=') + 1).replace(/["']/g, '').split(',').map(codec => codec.trim()) : [];
+                    const videoCodecs = ['avc1', 'avc3', 'hev1', 'hvc1', 'vp8', 'vp9', 'vp09', 'av01', 'dvhe', 'dvh1'];
+                    const videoOnly = codecs.length > 0 && codecs.every(codec => videoCodecs.some(prefix => codec === prefix || codec.startsWith(prefix + '.')));
+                    const isVideo = FIX_VIDEO_MIME_SELECTION ? mime.startsWith('video/') && videoOnly : typeof type === 'string' && type.includes('video/');
+                    if (isVideo) {
                         // Return a stub instead of undefined so the player's
                         // video track gets a real EventTarget and its segment
                         // state machine can advance on updateend events. This
@@ -3080,20 +3414,46 @@
                         try {
                             return makeFakeVideoSourceBuffer(type, this);
                         } catch (e) {
+                            if (FIX_FAKE_SB_FACTORY_FALLBACK) {
+                                if (!warnedFactory.has(this)) {
+                                    warnedFactory.add(this);
+                                    console.warn('[yt-audio-only] fake video SB factory failed; using native buffer', e);
+                                }
+                                reportFix('FIX_FAKE_SB_FACTORY_FALLBACK');
+                                return reflectApply(this.addSourceBuffer078, this, arguments);
+                            }
                             console.warn("[yt-audio-only] fake video SB factory failed:", e);
                             return; // fall back to old behavior on error
                         }
                     }
                     const realSB = this.addSourceBuffer078(type, ...rest);
-                    if (typeof type === 'string' && type.includes("audio/")) {
+                    if (FIX_VIDEO_MIME_SELECTION && mime.startsWith('video/')) reportFix('FIX_VIDEO_MIME_SELECTION');
+                    if (FIX_VIDEO_MIME_SELECTION ? mime.startsWith('audio/') : typeof type === 'string' && type.includes('audio/')) {
                         // Remember the real audio SourceBuffer on the owning
                         // MediaSource so the fake video SB created on the same
                         // MediaSource can mirror its buffered range + writeHead.
                         try { this.__ytAOAudioSB__ = realSB; } catch (e) { }
+                        if (FIX_FAKE_SB_LIFECYCLE) audioBuffers.set(this, realSB);
                     }
                     console.log("[yt-audio-only] Media Codec:", type, [...types]);
                     return realSB;
                 };
+                if (FIX_FAKE_SB_LIFECYCLE && typeof msep.removeSourceBuffer === 'function') {
+                    const removeSourceBuffer = msep.removeSourceBuffer;
+                    msep.removeSourceBuffer = function (buffer) {
+                        if (fakeBuffers.get(buffer) === this) {
+                            fakeBuffers.delete(buffer);
+                            reportFix('FIX_FAKE_SB_LIFECYCLE');
+                            return;
+                        }
+                        const result = reflectApply(removeSourceBuffer, this, arguments);
+                        if (audioBuffers.get(this) === buffer) {
+                            audioBuffers.delete(this);
+                            reportFix('FIX_FAKE_SB_LIFECYCLE');
+                        }
+                        return result;
+                    };
+                }
             }
 
 
@@ -3106,7 +3466,8 @@
 
 
             const _yt_player_observable = observablePromise(() => {
-                return (((window || 0)._yt_player || 0) || 0);
+                const registry = window._yt_player;
+                return !FIX_PREPARE_PLAYER || hasPlayerCapabilities(registry) ? registry : 0;
             });
 
 
@@ -3462,7 +3823,7 @@
                     }
                 }
 
-                window.ktg = _yt_player;
+                if (!FIX_DIAGNOSTICS) window.ktg = _yt_player;
 
                 // console.log(keys0)
 
@@ -3522,6 +3883,23 @@
         // Math.pow(64,11) = 73786976294838210000
 
         const url = new URL(location.href);
+        if (FIX_VIDEO_ID) {
+            const validId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{11}$/.test(value);
+            const validChannel = value => typeof value === 'string' && /^UC[A-Za-z0-9_-]{22}$/.test(value);
+            if (url.pathname === '/watch') {
+                const id = url.searchParams.get('v');
+                return validId(id) ? id : '';
+            }
+            if (url.pathname === '/embed/live_stream') {
+                const channel = url.searchParams.get('channel');
+                return validChannel(channel) ? `L:${channel}` : '';
+            }
+            const parts = url.pathname.split('/');
+            if ((parts[1] === 'live' || parts[1] === 'embed' || parts[1] === 'shorts') && validId(parts[2])) return parts[2];
+            if (parts[1] === 'channel' && parts[3] === 'live' && validChannel(parts[2])) return `L:${parts[2]}`;
+            if (url.hostname === 'youtu.be' && validId(parts[1])) return parts[1];
+            return '';
+        }
         let m;
 
         if (m = /^\/watch\?v=([A-Za-z0-9_-]+)/.exec(`${url.pathname}?v=${url.searchParams.get('v')}`)) return `${m[1]}`;
@@ -3538,6 +3916,7 @@
     };
 
     const getVideoIdByElement = () => {
+        if (FIX_VIDEO_ID) return '';
         const videoIdElements = [...document.querySelectorAll('[video-id]')].filter(v => !v.closest('[hidden]'));
         const videoId = videoIdElements.length > 0 ? videoIdElements[0].getAttribute('video-id') : null;
         return videoId || '';
@@ -3562,6 +3941,22 @@
 
     const isEnable = (typeof GM !== 'undefined' && typeof GM.getValue === 'function') ? await getEnableValue() : null;
     if (typeof isEnable !== 'boolean') throw new DOMException("Please Update your browser", "NotSupportedError");
+    if (FIX_VIDEO_ID) logFix('FIX_VIDEO_ID');
+    if (FIX_NAVIGATION_PREFS) {
+        let navigation = 0;
+        document.addEventListener('yt-navigate-finish', async () => {
+            const current = ++navigation;
+            const href = location.href;
+            try {
+                const enabled = await getEnableValue();
+                if (current !== navigation || href !== location.href || enabled === isEnable) return;
+                logFix('FIX_NAVIGATION_PREFS');
+                location.reload();
+            } catch (error) {
+                console.warn('[yt-audio-only] Could not read navigation preferences', error);
+            }
+        }, true);
+    }
     if (isEnable) {
         // const element = document.createElement('button');
         // element.setAttribute('onclick', createHTML(`(${pageInjectionCode})()`));
@@ -3581,6 +3976,29 @@
     winAddEventListener('message', (evt) => {
 
         const v = ((evt || 0).data || 0).ZECxh;
+        if (FIX_LIVE_PROMPT) {
+            if (evt.source !== window || evt.origin !== location.origin || v !== true || !isEnable) return;
+            const href = location.href;
+            if (!getVideoIdByURL()) return;
+            requestAnimationFrame(async () => {
+                if (busy || location.href !== href) return;
+                busy = true;
+                try {
+                    if (await confirm('Livestream is detected. Press OK to disable YouTube Audio Mode.') && location.href === href) {
+                        await setEnableVal(false);
+                        await GM.setValue('lastCheck_bWsm5', Date.now());
+                        document.documentElement.setAttribute('forceRefresh032', '');
+                        logFix('FIX_LIVE_PROMPT');
+                        location.reload();
+                    }
+                } catch (error) {
+                    console.warn('[yt-audio-only] Could not update live playback preference', error);
+                } finally {
+                    busy = false;
+                }
+            });
+            return;
+        }
         if (typeof v === 'boolean') {
             if (messageCount > 1e9) messageCount = 9;
             const t = ++messageCount;
@@ -3709,9 +4127,14 @@
             } else if (t = lastEntry(newBtnContentElm.querySelectorAll('span'))) {
                 newBtnContentElm = t;
                 newBtnContentElm.classList.add('audio-only-toggle-btn-content2');
-            } else if (t = lastEntry(newBtnContentElm.querySelector('.yt-core-attributed-string'))) {
+            } else if (t = lastEntry(FIX_MOBILE_LABEL ? newBtnContentElm.querySelectorAll('.yt-core-attributed-string') : newBtnContentElm.querySelector('.yt-core-attributed-string'))) {
                 newBtnContentElm = t;
                 newBtnContentElm.classList.add('audio-only-toggle-btn-content2');
+            }
+            if (FIX_MOBILE_LABEL && !t) {
+                newBtnContentElm = document.createElement('span');
+                newBtn.appendChild(newBtnContentElm);
+                logFix('FIX_MOBILE_LABEL');
             }
             newBtnContentElm.textContent = `Turn ${isEnable ? 'OFF' : 'ON'} YouTube Audio Mode`;
             newBtn.classList.add('audio-only-toggle-btn');
@@ -3980,6 +4403,7 @@
     });
 
     pNavigateFinished.then(() => {
+        if (FIX_SEARCH_SHORTCUT) return;
         const inputs = document.querySelectorAll('#masthead input[type="text"][name]');
 
         let lastInputTextValue = null;
@@ -4032,7 +4456,44 @@
         }
     });
 
+    if (FIX_SEARCH_SHORTCUT) {
+        let shortcutBusy = false;
+        document.addEventListener('keydown', async evt => {
+            const input = evt.target;
+            if (evt.key !== 'Enter' || evt.isComposing || evt.ctrlKey || evt.altKey || evt.metaKey || evt.shiftKey ||
+                !(input instanceof HTMLInputElement) || !input.matches('#masthead input[type="text"][name]')) return;
+            const val = input.value === 'aaa' ? true : input.value === 'vvv' ? false : null;
+            const videoId = getVideoIdByURL();
+            if (val === null || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) return;
+            evt.preventDefault();
+            evt.stopImmediatePropagation();
+            if (evt.repeat || shortcutBusy) return;
+            const shortcutHref = location.href;
+            shortcutBusy = true;
+            try {
+                const key = `isEnable_aWsjF_${videoId}`;
+                const previous = await GM.getValue(key, null);
+                if (location.href !== shortcutHref || (previous === val && isEnable === val)) return;
+                await GM.setValue(key, val);
+                await GM.setValue('lastCheck_bWsm5', Date.now());
+                if (location.href !== shortcutHref) return;
+                document.documentElement.setAttribute('forceRefresh032', '');
+                logFix('FIX_SEARCH_SHORTCUT');
+                location.reload();
+            } catch (error) {
+                console.warn('[yt-audio-only] Could not save search shortcut preference', error);
+            } finally {
+                shortcutBusy = false;
+            }
+        }, true);
+    }
+
     const autoCleanUpKey = async () => {
+
+        if (FIX_STICKY_PREFS) {
+            logFix('FIX_STICKY_PREFS');
+            return;
+        }
 
         const lastCheck = await GM.getValue('lastCheck_bWsm5', null) || 0;
         if (Date.now() - lastCheck < 16000) return; // 16s
