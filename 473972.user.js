@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.18
+// @version     0.43.19
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -175,9 +175,11 @@
   const FIX_STAMPER_CACHE_LEAKAGE = true; // the removed lists were kept by the global cache of the stamper
   const FIX_DOM_REPEAT_TEMPLATE_LEAKAGE = true; // the first dom-repeat of every template (with its whole DOM tree) was kept by the cached class of the template
   const FIX_PLAYER_ANNOTATION_LEAKAGE = true; // the player kept the annotations (channel watermark and cards, with the video data) of every video watched
+  const FIX_PLAYER_WATERMARK_MISSING = true; // the channel watermark was sometimes not shown after changing the video
   const FIX_LAZY_LIST_SCROLL_LEAKAGE = true; // the removed lists (with the whole DOM tree) were kept until the next scroll of the page
   const FIX_UNLOAD_CALLBACK_LEAKAGE = true; // every ad component (with its whole DOM tree) was kept by the callbacks for page unload
   const FIX_VISIBILITY_HANDLERS_LEAKAGE = true; // the removed elements were kept by the visibility observer if they had never been visible
+  const FIX_FLATTENED_NODES_LEAKAGE = true; // the replaced elements (e.g. the video cards of previous channel tab) were kept by the outer control flow component
   const HISTORY_CACHE_MAX_PAGES = 10; // YouTube keeps the full responses of the last 100 pages for the back button. The older pages are requested again. (0 = no change)
   const SHARE_COMPONENT_ACCESSORS = true; // YouTube defines the same getters & setters (up to ~140) for every single element. Use one set for each component.
 
@@ -6046,6 +6048,63 @@
     }).obtain();
   }
 
+  if (FIX_FLATTENED_NODES_LEAKAGE && !isChatRoomURL) {
+    // YouTube: w = Object.assign([], { __wiz_RqMYM: { flattened: [] } }); KS(() => { ... w.__wiz_RqMYM.flattened = p; w[0] = n; ... })
+    // The outer component (If) copies the nodes of the inner component (For) to its `flattened`. When only the inner one is updated, the removed nodes are still in the copy.
+    // `flattened` is only read immediately after it is written. w[0] is always up to date.
+
+    const flatten = (node, result) => {
+      if (node instanceof Array) {
+        for (const e of node) flatten(e, result);
+      } else if (node instanceof Node) {
+        result.push(node);
+      }
+      return result;
+    };
+
+    let pending = [];
+    const release = () => {
+      const arr = pending;
+      pending = [];
+      for (const o of arr) o.nodes = null;
+    };
+
+    class FlattenedNodes {
+      constructor(owner, nodes) {
+        this.owner = owner;
+        this.nodes = null;
+        this.flattened = nodes;
+      }
+      get flattened() {
+        return this.nodes || flatten(this.owner[0], []);
+      }
+      set flattened(nodes) {
+        if (!this.nodes && pending.push(this) === 1) Promise.resolve().then(release);
+        this.nodes = nodes;
+      }
+    }
+
+    // Array.prototype cannot be used here because YouTube checks `"__wiz_RqMYM" in N`
+    const assign = Object.assign;
+    let logged = false;
+    Object.assign = function (target, source) {
+      const r = reflectApply(assign, this, arguments);
+      if (arguments.length === 2 && source && target instanceof Array && target.length === 0) {
+        for (const key in source) {
+          const nodes = key.startsWith('__wiz_') && (source[key] || 0).flattened;
+          if (nodes instanceof Array) {
+            target[key] = new FlattenedNodes(target, nodes);
+            if (!logged) {
+              logged = true;
+              console.log('[yt-js-engine-tamer] FIX_FLATTENED_NODES_LEAKAGE fix applied');
+            }
+          }
+        }
+      }
+      return r;
+    };
+  }
+
   if (HISTORY_CACHE_MAX_PAGES > 0 && !isChatRoomURL) {
     // YouTube: constructor(...g) { super(...g); this.historyEntryTime = 0; this.historySnapshotCache = this.createHistoryCache() }
     Object.defineProperty(Object.prototype, 'historySnapshotCache', {
@@ -10655,7 +10714,7 @@
 
     })();
 
-    FIX_PLAYER_ANNOTATION_LEAKAGE && !isChatRoomURL && (async () => {
+    (FIX_PLAYER_ANNOTATION_LEAKAGE || FIX_PLAYER_WATERMARK_MISSING) && !isChatRoomURL && (async () => {
       // YouTube: each annotation calls K.addEventListener("crn_annotations_module", ...) and K.addEventListener("crx_annotations_module", ...) in constructor
       // The cards call K.addEventListener("videodatachange", this.xx.bind(this)) as well.
       // annotations_module.unload() destroys all annotations. But the listeners are not removed.
@@ -10673,7 +10732,7 @@
         }
       }
       if (!moduleProto) {
-        console.warn('[yt-js-engine-tamer] FIX_PLAYER_ANNOTATION_LEAKAGE: player module class is not found');
+        console.warn('[yt-js-engine-tamer] FIX_PLAYER_ANNOTATION_LEAKAGE & FIX_PLAYER_WATERMARK_MISSING: player module class is not found');
         return;
       }
 
@@ -10715,15 +10774,37 @@
         };
       };
 
+      // YouTube: annotations_module can be created by the cards only, before `annotations` of the video is received.
+      // load() is not called again when `annotations` is received.
+      const watchAnnotations = (module) => {
+        const player = module.player;
+        if (typeof player.getPlayerResponse !== 'function') return;
+        const videoId = (player.getVideoData() || 0).videoId;
+        if (!videoId || (player.getPlayerResponse() || 0).annotations) return;
+        const onVideoDataChange = () => {
+          const isCurrent = module.loaded && (player.getVideoData() || 0).videoId === videoId;
+          if (isCurrent && !(player.getPlayerResponse() || 0).annotations) return;
+          player.removeEventListener('videodatachange', onVideoDataChange);
+          if (isCurrent) {
+            module.unload();
+            module.load();
+          }
+        };
+        player.addEventListener('videodatachange', onVideoDataChange);
+      };
+
       const load = moduleProto.load;
       moduleProto.load = function () {
         const proto = Object.getPrototypeOf(this);
         if (!checkedProtos.has(proto)) {
           const isAnnotation = objectHasOwn(proto, 'unload') && `${proto.unload}`.includes('"annotations_module"');
           checkedProtos.set(proto, isAnnotation);
-          if (isAnnotation) fixUnload(proto);
+          if (isAnnotation && FIX_PLAYER_ANNOTATION_LEAKAGE) fixUnload(proto);
         }
-        if (checkedProtos.get(proto) && !listenersOfPlayer.has(this.player)) recordListeners(this.player);
+        if (checkedProtos.get(proto)) {
+          if (FIX_PLAYER_ANNOTATION_LEAKAGE && !listenersOfPlayer.has(this.player)) recordListeners(this.player);
+          if (FIX_PLAYER_WATERMARK_MISSING) watchAnnotations(this);
+        }
         return reflectApply(load, this, arguments);
       };
     })();
