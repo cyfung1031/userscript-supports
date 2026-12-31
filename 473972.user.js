@@ -4,7 +4,7 @@
 // @name:zh-TW  YouTube JS Engine Tamer
 // @name:zh-CN  YouTube JS Engine Tamer
 // @namespace   UserScripts
-// @version     0.43.20
+// @version     0.43.21
 // @match       https://www.youtube.com/*
 // @match       https://www.youtube-nocookie.com/embed/*
 // @match       https://studio.youtube.com/live_chat*
@@ -184,6 +184,8 @@
   const FIX_HISTORY_WRONG_PAGE = true; // Back/Forward pressed quickly: the previous page was shown under the URL of another page (e.g. search results in /watch, no video)
   const FIX_SEARCH_PAGE_TITLE = true; // the tab kept the title of the video after going back to the search results
   const FIX_OBSOLETE_LIVE_METADATA = true; // the title (and view count, date, description) of the previous live stream was shown in the next video
+  const FIX_HIDDEN_TAB_WEB_LOCK = true; // every YouTube tab waits for the lock of the offline downloads forever. The browser cannot freeze a background tab which holds or waits for a lock.
+  const FIX_IDLE_DATABASE_CONNECTIONS = true; // YouTube never closes its databases (~12 connections per tab). Close the idle ones in the background tab. YouTube opens them again when needed.
   const SHARE_COMPONENT_ACCESSORS = true; // YouTube defines the same getters & setters (up to ~140) for every single element. Use one set for each component.
 
   // ----------------------------- POPUP UNIQUE ID ISSUE -----------------------------
@@ -6106,6 +6108,222 @@
       }
       return r;
     };
+  }
+
+  // document.hidden can be modified by other scripts at any time (e.g. background playback), so the native getter is used.
+  const pdHiddenGet = (Object.getOwnPropertyDescriptor(Document.prototype, 'hidden') || 0).get;
+  const isPageHidden = () => reflectApply(pdHiddenGet, document, []);
+  const visibilityHandlers = new Set();
+  let checkLockRelease = null; // the function of the player to decide whether the lock can be given back
+
+  if ((FIX_HIDDEN_TAB_WEB_LOCK || FIX_IDLE_DATABASE_CONNECTIONS) && pdHiddenGet) {
+    const runVisibilityHandlers = () => {
+      for (const handler of visibilityHandlers) handler();
+    };
+    reflectApply(pureAddEventListener, document, ['visibilitychange', (evt) => {
+      runVisibilityHandlers();
+    }]);
+    // The event can be blocked by other scripts, but the performance entries are still available.
+    if (typeof PerformanceObserver === 'function' && (PerformanceObserver.supportedEntryTypes || []).includes('visibility-state')) {
+      new PerformanceObserver(runVisibilityHandlers).observe({ type: 'visibility-state' });
+    }
+  }
+
+  if (FIX_HIDDEN_TAB_WEB_LOCK && pdHiddenGet && typeof LockManager === 'function' && typeof AbortController === 'function') {
+
+    // YouTube (player/offline.js): the tab with the lock "woffle_orchestration_leader:<user>" manages the offline downloads.
+    // It gives the lock back after 60s in the background if no download is running, but the other tabs are still in the queue, or get the lock one by one.
+    // So only the visible tab can be in the queue.
+    // For the lock already obtained, YouTube decides when it is given back. See checkLockRelease.
+    const lockRequest = LockManager.prototype.request;
+    let logged = false;
+
+    const visible = () => new Promise(resolve => {
+      const handler = () => {
+        if (isPageHidden()) return;
+        visibilityHandlers.delete(handler);
+        resolve();
+      };
+      visibilityHandlers.add(handler);
+    });
+
+    // YouTube only checks when document.visibilityState is changed, or a download is finished.
+    // Check again regularly because the previous check might be done before the download is finished.
+    const holdLock = async (lock, callback, check) => {
+      let timer = 0;
+      const handler = () => {
+        clearTimeout(timer);
+        check();
+        timer = isPageHidden() ? setTimeout(handler, 90000) : 0; // longer than the 60s of YouTube
+      };
+      try {
+        const promise = callback(lock);
+        if (check) {
+          visibilityHandlers.add(handler);
+          handler();
+        }
+        return await promise;
+      } finally {
+        visibilityHandlers.delete(handler);
+        clearTimeout(timer);
+      }
+    };
+
+    const requestWhenVisible = async (lockManager, name, options, callback) => {
+      const check = checkLockRelease; // the lock is requested by the constructor right after the subscription
+      for (; ;) {
+        if (isPageHidden()) {
+          if (!logged) {
+            logged = true;
+            console.log('[yt-js-engine-tamer] FIX_HIDDEN_TAB_WEB_LOCK fix applied');
+          }
+          await visible();
+        }
+        const controller = new AbortController();
+        let granted = false;
+        const handler = () => {
+          if (isPageHidden()) controller.abort();
+        };
+        visibilityHandlers.add(handler);
+        try {
+          return await reflectApply(lockRequest, lockManager, [name, { ...options, signal: controller.signal }, (lock) => {
+            granted = true;
+            visibilityHandlers.delete(handler);
+            return holdLock(lock, callback, check || checkLockRelease);
+          }]);
+        } catch (e) {
+          if (granted || !controller.signal.aborted) throw e;
+        } finally {
+          visibilityHandlers.delete(handler);
+        }
+      }
+    };
+
+    LockManager.prototype.request = function (name, options, callback) {
+      if (typeof name === 'string' && name.startsWith('woffle_orchestration_leader:') && typeof callback === 'function' && !(options || 0).signal && !(options || 0).ifAvailable && !(options || 0).steal) {
+        return requestWhenVisible(this, name, options, callback);
+      }
+      return reflectApply(lockRequest, this, arguments);
+    };
+
+    /*
+
+      // e03ac44d @ 2026.12.31 - offline.js
+      // X6: no download (L), no action (J), initialized (D) and in the background -> give the lock back after 60s
+
+      X6 = function(a) {
+          a.L && a.J && a.D && a.visibility.isBackground() ? a.C.j(6E4) : a.C.stop()
+      }
+      this.visibility.subscribe("visibilitystatechange", () => { this.onVisibilityChange() }) // -> X6
+
+    */
+
+    // isBackground() reads document.visibilityState, which might be always "visible" due to other scripts. Then the lock is never given back.
+    // document.visibilityState is not touched. The actual state is only given to this check.
+    const fixSubscribe = (proto) => {
+      const subscribe = proto.subscribe;
+      proto.subscribe = function (type, fn) {
+        if (type === 'visibilitystatechange' && typeof fn === 'function' && typeof this.isBackground === 'function' && `${fn}`.includes('this.onVisibilityChange()')) {
+          const visibility = this;
+          checkLockRelease = () => {
+            const pd = Object.getOwnPropertyDescriptor(visibility, 'isBackground');
+            visibility.isBackground = isPageHidden;
+            try {
+              fn();
+            } finally {
+              delete visibility.isBackground;
+              if (pd) Object.defineProperty(visibility, 'isBackground', pd);
+            }
+          };
+        }
+        return reflectApply(subscribe, this, arguments);
+      };
+    };
+
+    const fixPlayerSubscribe = (_yt_player) => {
+      let found = false;
+      for (const k of Reflect.ownKeys(_yt_player)) {
+        const v = (Object.getOwnPropertyDescriptor(_yt_player, k) || 0).value;
+        const proto = typeof v === 'function' ? v.prototype : null;
+        if (proto && objectHasOwn(proto, 'subscribe') && objectHasOwn(proto, 'publish') && objectHasOwn(proto, 'unsubscribeByKey') && proto.subscribe.length === 3) {
+          found = true;
+          fixSubscribe(proto);
+        }
+      }
+      if (!found) console.warn('[yt-js-engine-tamer] FIX_HIDDEN_TAB_WEB_LOCK: subscribe is not found');
+    };
+
+    // The player and its lock are created in the same task as the player script, so MutationObserver is too late.
+    // The visibility object of the player calls document.addEventListener('visibilitychange', ...) first.
+    if (!isChatRoomURL) {
+      const addEventListener = EventTarget_F.prototype.addEventListener;
+      let done = false;
+      const addEventListenerForPlayer = function (type, handler, option) {
+        if (!done && type === 'visibilitychange' && this === document && typeof (window._yt_player || 0) === 'object') {
+          done = true;
+          if (EventTarget_F.prototype.addEventListener === addEventListenerForPlayer) EventTarget_F.prototype.addEventListener = addEventListener;
+          fixPlayerSubscribe(window._yt_player);
+        }
+        return reflectApply(addEventListener, this, arguments);
+      };
+      EventTarget_F.prototype.addEventListener = addEventListenerForPlayer;
+    }
+
+  }
+
+  if (FIX_IDLE_DATABASE_CONNECTIONS && pdHiddenGet && typeof IDBFactory === 'function' && typeof IDBVersionChangeEvent === 'function') {
+
+    // YouTube caches every connection and only closes it by its "versionchange" handler, which also clears the cache such that the next use opens the database again.
+    // Direct db.close() is not used because the cache would keep the closed connection, and all later transactions fail.
+    // "swpushnotificationsdb" is excluded because YouTube has no such handler for it.
+    const databaseNames = new Set(['YtIdbMeta', 'LogsDatabaseV2', 'PersistentEntityStoreDb', 'ServiceWorkerLogsDatabase', 'yt-idb-pref-storage', 'yt-it-response-store', 'yt-player-local-media', 'ytGcfConfig']);
+    const IDLE_TIME = 20000;
+    const connections = new Map(); // IDBDatabase -> last used time
+    let timer = 0;
+    let logged = false;
+
+    const closeIdleConnections = () => {
+      timer = 0;
+      if (!isPageHidden()) return;
+      const now = performance.now();
+      for (const [db, lastUsed] of connections) {
+        if (now - lastUsed < IDLE_TIME - 1000) continue;
+        connections.delete(db);
+        db.dispatchEvent(new IDBVersionChangeEvent('versionchange', { oldVersion: db.version, newVersion: db.version }));
+        if (!logged) {
+          logged = true;
+          console.log('[yt-js-engine-tamer] FIX_IDLE_DATABASE_CONNECTIONS fix applied');
+        }
+      }
+      schedule();
+    };
+
+    const schedule = () => {
+      if (!timer && connections.size > 0 && isPageHidden()) timer = setTimeout(closeIdleConnections, IDLE_TIME);
+    };
+
+    const onOpened = (evt) => {
+      const db = evt.target.result;
+      connections.set(db, performance.now());
+      db.addEventListener('close', () => connections.delete(db)); // closed by the browser
+      schedule();
+    };
+
+    const dbOpen = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name) {
+      const request = reflectApply(dbOpen, this, arguments);
+      if (typeof name === 'string' && databaseNames.has(name.split(':', 1)[0])) request.addEventListener('success', onOpened);
+      return request;
+    };
+
+    const dbTransaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function () {
+      if (connections.has(this)) connections.set(this, performance.now());
+      return reflectApply(dbTransaction, this, arguments);
+    };
+
+    visibilityHandlers.add(schedule);
+
   }
 
   if ((HISTORY_CACHE_MAX_PAGES > 0 || FIX_HISTORY_WRONG_PAGE) && !isChatRoomURL) {
