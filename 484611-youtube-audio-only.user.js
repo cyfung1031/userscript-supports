@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube: Audio Only
-// @version             2.4.1
+// @version             2.4.2
 // @description         No Video Streaming
 // @namespace           UserScript
 // @author              CY Fung
@@ -126,7 +126,7 @@
         logFix('FIX_CHAT_ROUTE');
         return;
     }
-    if (location.pathname === '/live_chat' || location.pathname === 'live_chat_replay') return;
+    if (location.pathname === '/live_chat' || location.pathname === '/live_chat_replay') return;
     
     const winAddEventListener = typeof unsafeWindow === "object" ? unsafeWindow.addEventListener.bind(unsafeWindow) : window.addEventListener.bind(window);
 
@@ -169,6 +169,7 @@
         let fakeSbPropertiesFixApplied = false;
         // e03ac44d en_US (2026-12-31): Qrb reads a.deviceIsAudioOnly; g.Sj.O() passes it to SABR.
         const FIX_AUDIO_ONLY_CONFIG = true;
+        const FIX_AUDIO_ASPECT_RATIO = true;
         let audioOnlyConfigFixApplied = false;
         let audioOnlyConfigWarningReported = false;
         let audioOnlyPrototypeDescriptor = null;
@@ -184,6 +185,9 @@
         const FIX_MOBILE_RECOVERY = true;
         const FIX_MOBILE_THUMBNAIL = true;
         const FIX_EMBED_DISCOVERY = true;
+        // The cued embed overlay can retain a low-resolution image after a video switch.
+        const FIX_EMBED_ARTWORK_QUALITY = true;
+        let embedArtworkWarningReported = false;
         const FIX_ARTWORK_CACHE = true;
         const FIX_DIAGNOSTICS = true;
         let mobileListenersFixApplied = false;
@@ -523,7 +527,7 @@
                 });
                 arr.sort((a, b) => b[0] - a[0]);
                 thumbnailUrl = arr[0][1]
-                if (typeof thumbnailUrl === 'string') {
+                if (typeof thumbnailUrl === 'string' && !(FIX_EMBED_ARTWORK_QUALITY && location.pathname.startsWith('/embed/'))) {
                     thumbnailUrl = fixThumbnailURL(thumbnailUrl);
                 }
             }
@@ -570,12 +574,13 @@
 
                 if (!thumbnailUrl) {
                     const ytdPage = container.closest('ytd-watch-flexy');
-                    if (ytdPage && ytdPage.is === 'ytd-watch-flexy') {
+                    if (ytdPage) {
                         const cnt = insp(ytdPage);
                         let thumbnails = null;
                         let videoDetails = null;
                         try {
-                            videoDetails = insp(cnt).__data.playerData.videoDetails;
+                            const playerData = (cnt.__data || 0).playerData || (cnt.data || 0).playerData || cnt.playerData || (ytdPage.__data || 0).playerData || (ytdPage.data || 0).playerData || ytdPage.playerData || 0;
+                            videoDetails = playerData.videoDetails || 0;
                             thumbnails = videoDetails.thumbnail.thumbnails;
                             // thumbnails = cnt.__data.watchNextData.playerOverlays.playerOverlayRenderer.autoplay.playerOverlayAutoplayRenderer.background.thumbnails
                         } catch (e) { }
@@ -1872,7 +1877,32 @@
 
                     if (html5Container) {
 
-                        const overlayImage = document.querySelector('#movie_player .ytp-cued-thumbnail-overlay-image[style], #masthead-player .ytp-cued-thumbnail-overlay-image[style]') || document.querySelector('#player-controls .ytmVideoCoverThumbnail[style]');
+                        if (FIX_EMBED_ARTWORK_QUALITY) {
+                            try {
+                                const player = insp(moviePlayer.closest('#movie_player, #masthead-player'));
+                                const videoId = player?.getVideoData?.()?.video_id;
+                                let response = player?.getPlayerResponse?.();
+                                if (typeof response === 'string') response = JSON.parse(response);
+                                const details = response?.videoDetails;
+                                const thumbnailUrl = videoId && details?.videoId === videoId ?
+                                    getThumbnailUrlFromThumbnails(details.thumbnail?.thumbnails) || staticImageMap.get(videoId) :
+                                    videoId && staticImageMap.get(videoId);
+                                if (typeof thumbnailUrl === 'string') {
+                                    const url = new URL(thumbnailUrl);
+                                    if (url.protocol === 'https:' || url.protocol === 'http:') {
+                                        displayImage = `url(${JSON.stringify(thumbnailUrl)})`;
+                                        reportFix('FIX_EMBED_ARTWORK_QUALITY');
+                                    }
+                                }
+                            } catch (error) {
+                                if (!embedArtworkWarningReported) {
+                                    embedArtworkWarningReported = true;
+                                    console.warn('[yt-audio-only] Could not read current embed artwork', error);
+                                }
+                            }
+                        }
+
+                        const overlayImage = !displayImage && (document.querySelector('#movie_player .ytp-cued-thumbnail-overlay-image[style], #masthead-player .ytp-cued-thumbnail-overlay-image[style]') || document.querySelector('#player-controls .ytmVideoCoverThumbnail[style]'));
                         if (overlayImage) {
                             const cStyle = window.getComputedStyle(overlayImage);
                             const cssImageValue = cStyle.backgroundImage;
@@ -1955,6 +1985,21 @@
 
                     ytEmbedPageReady.then(() => {
                         loadStaticImage();
+                        if (FIX_EMBED_ARTWORK_QUALITY) {
+                            const player = insp(document.querySelector('#movie_player, #masthead-player'));
+                            if (typeof player?.getPlayerResponse === 'function' && typeof player.addEventListener === 'function') {
+                                try {
+                                    player.addEventListener('onVideoDataChange', loadStaticImage);
+                                    window.addEventListener('pagehide', event => {
+                                        if (!event.persisted && typeof player.removeEventListener === 'function') {
+                                            player.removeEventListener('onVideoDataChange', loadStaticImage);
+                                        }
+                                    });
+                                } catch (error) {
+                                    console.warn('[yt-audio-only] Could not watch embed artwork changes', error);
+                                }
+                            }
+                        }
                     });
 
                     let loadImage = 0;
@@ -1996,6 +2041,52 @@
 
                 // youtube normal
 
+                if (FIX_AUDIO_ASPECT_RATIO) {
+                    let watchAspectRatioGuardSettled = false;
+                    const stopWatchingAspectRatio = () => {
+                        watchAspectRatioGuardSettled = true;
+                        document.removeEventListener('yt-action', installWatchAspectRatioGuard, true);
+                        document.removeEventListener('yt-navigate-finish', installWatchAspectRatioGuard, true);
+                    };
+                    const installWatchAspectRatioGuard = () => {
+                        if (watchAspectRatioGuardSettled) return;
+                        const watch = document.querySelector('ytd-watch-flexy');
+                        const setPendingProperty = watch?._setPendingProperty;
+                        if (typeof setPendingProperty !== 'function' || typeof watch?.videoHeightToWidthRatioChanged_ !== 'function') return;
+                        const prototype = Object.getPrototypeOf(watch);
+                        const descriptor = Object.getOwnPropertyDescriptor(prototype, 'videoHeightToWidthRatio_');
+                        if (typeof descriptor?.set !== 'function' || !String(descriptor.set).includes('_setPendingProperty')) {
+                            stopWatchingAspectRatio();
+                            console.warn('[yt-audio-only] Watch aspect ratio signature changed; skipped');
+                            return;
+                        }
+                        try {
+                            prototype._setPendingProperty = function (property, value, ...args) {
+                                if (property === 'videoHeightToWidthRatio_' && typeof value === 'number' &&
+                                    (!Number.isFinite(value) || value <= 0)) {
+                                    // Audio-only media has no video dimensions for the watch layout.
+                                    value = 9 / 16;
+                                    reportFix('FIX_AUDIO_ASPECT_RATIO');
+                                }
+                                return reflectApply(setPendingProperty, this, [property, value, ...args]);
+                            };
+                            stopWatchingAspectRatio();
+                            if (watch.style.getPropertyValue('--ytd-watch-flexy-height-ratio').trim() === 'NaN') {
+                                if (!Number.isFinite(watch.videoHeightToWidthRatio_) || watch.videoHeightToWidthRatio_ <= 0) {
+                                    watch.videoHeightToWidthRatio_ = 9 / 16;
+                                }
+                                watch.videoHeightToWidthRatioChanged_(watch.videoHeightToWidthRatio_, 1);
+                            }
+                        } catch (error) {
+                            stopWatchingAspectRatio();
+                            console.warn('[yt-audio-only] Could not guard watch aspect ratio', error);
+                        }
+                    };
+                    document.addEventListener('yt-action', installWatchAspectRatioGuard, true);
+                    document.addEventListener('yt-navigate-finish', installWatchAspectRatioGuard, true);
+                    installWatchAspectRatioGuard();
+                }
+
                 attachOneTimeEvent('yt-action', () => {
                     const config_ = typeof yt !== 'undefined' ? (yt || 0).config_ : 0;
                     ytConfigFix(config_);
@@ -2003,9 +2094,13 @@
 
                 let r3 = new PromiseExternal();
                 document.addEventListener('yt-action', () => {
-                    let u = document.querySelector('ytd-watch-flexy');
-                    if (u && typeof insp(u).calculateCurrentPlayerSize_ === 'function') {
-                        r3.resolve(u);
+                    const ytdWatchFlexy = document.querySelector('ytd-watch-flexy');
+                    if (ytdWatchFlexy) {
+                        const cnt = insp(ytdWatchFlexy);
+                        const u = cnt.calculateCurrentPlayerSize_ ? cnt : ytdWatchFlexy;
+                        if (u && typeof u.calculateCurrentPlayerSize_ === 'function') {
+                            r3.resolve(ytdWatchFlexy);
+                        }
                     }
 
                 }, true);
