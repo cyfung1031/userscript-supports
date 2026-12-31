@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Super Fast Chat
-// @version             0.102.41
+// @version             0.102.42
 // @license             MIT
 // @name:ja             YouTube スーパーファーストチャット
 // @name:zh-TW          YouTube 超快聊天
@@ -233,6 +233,8 @@
   const FIX_MEMORY_LEAKAGE_TICKER_STATSBAR = true;        // To fix Memory Leakage in updateStatsBarAndMaybeShowAnimation
   const FIX_MEMORY_LEAKAGE_TICKER_TIMER = true;           // To fix Memory Leakage in setContainerWidth, slideDown, collapse // Dec 2024 fix in advance tickering
   const FIX_MEMORY_LEAKAGE_TICKER_DATACHANGED_setContainerWidth = true; // To fix Memory Leakage due to _.ytLiveChatTickerItemBehavior.setContainerWidth()
+  const MAX_REUSABLE_ELEMENTS = 8;                       // Removed elements kept for reuse (per component). Without a limit, one burst of messages keeps up to MAX_ITEMS_FOR_TOTAL_DISPLAY hidden messages in memory forever.
+  const USE_LIGHTWEIGHT_MENU_BUTTON = true;               // <button> instead of yt-icon-button + yt-icon + yt-interaction in each text message (~16KB per message)
 
 
   // const USE_RM_ON_FOUNTAIN_MODEL = false;                 // No longer working since 2025.04.15
@@ -911,6 +913,29 @@
 
   `: '';
 
+  const cssText11b_lightweight_menu_button = USE_LIGHTWEIGHT_MENU_BUTTON ? `
+
+    button#menu-button.yt-live-chat-text-message-renderer {
+      display: inline-block;
+      position: relative;
+      box-sizing: border-box;
+      border-radius: 50%;
+    }
+
+    button#menu-button.yt-live-chat-text-message-renderer:focus-visible {
+      background: color-mix(in srgb, currentcolor 10%, transparent);
+    }
+
+    button#menu-button.yt-live-chat-text-message-renderer > svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      fill: currentcolor;
+      pointer-events: none;
+    }
+
+  `: '';
+
   const cssText12_nowrap_tooltip = MAX_TOOLTIP_NO_WRAP_WIDTH && typeof MAX_TOOLTIP_NO_WRAP_WIDTH === 'string' ? `
 
 
@@ -1531,6 +1556,8 @@
     ${cssText10_show_more_blinker}
 
     ${cssText11_entire_message_clickable}
+
+  ${cssText11b_lightweight_menu_button}
 
     ${cssText12_nowrap_tooltip}
 
@@ -4346,7 +4373,7 @@
 
           Promise.all([elm, wmList, p1, p2]).then((r) => {
             const [elm, wmList] = r;
-            wmList.appendChild(elm);
+            if (wmList.childElementCount < MAX_REUSABLE_ELEMENTS) wmList.appendChild(elm);
           });
         }
 
@@ -12049,7 +12076,7 @@
                 const kurMPCe = kRef(currentMenuPivotWR) || 0;
                 const kurMPCc = insp(kurMPCe);
                 const hostElement = kurMPCc.hostElement || kurMPCc;
-                if (!kurMPCc || kurMPCc.isAttached !== true || hostElement.isConnected !== true) return;
+                if (!kurMPCc || (kurMPCc.isAttached !== true && kurMPCe.localName !== 'button') || hostElement.isConnected !== true) return; // 'button': USE_LIGHTWEIGHT_MENU_BUTTON
                 switch (evt.type) {
                   case 'mouseup':
                     return this.muHandler282(evt);
@@ -12188,6 +12215,33 @@
           console1.log("[Begin]");
           let doMouseHook = false;
 
+          /**
+           * The menu button of a clickable message only shows an icon & takes the keyboard focus (its pointer-events are none).
+           * Replace it in the template. The Polymer's nodeInfo (id, on-click, label) refers to the position of the node, so it is applied to <button>.
+           */
+          const useLightweightMenuButton = (template) => {
+            const button = template && template.content && template.content.querySelector('yt-icon-button#menu-button');
+            const nodeInfoList = (template && template._templateInfo || 0).nodeInfoList;
+            const nodeInfo = button && nodeInfoList && nodeInfoList.find(e => e.id === 'menu-button');
+            const bindings = (nodeInfo || 0).bindings;
+            if (!bindings || bindings.length !== 1 || bindings[0].target !== 'label' || bindings[0].kind !== 'property' || button.children.length !== 1 || button.querySelector('yt-icon[icon="more_vert"]') === null) return false;
+            const newButton = document.createElement('button');
+            for (const { name, value } of button.attributes) newButton.setAttribute(name, value);
+            newButton.classList.add('yt-icon-button');
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.setAttribute('viewBox', '0 0 24 24');
+            svg.setAttribute('focusable', 'false');
+            svg.setAttribute('aria-hidden', 'true');
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', 'M12 4a2 2 0 100 4 2 2 0 000-4Zm0 6a2 2 0 100 4 2 2 0 000-4Zm0 6a2 2 0 100 4 2 2 0 000-4Z');
+            svg.appendChild(path);
+            newButton.appendChild(svg);
+            bindings[0].kind = 'attribute';
+            bindings[0].target = 'aria-label';
+            button.replaceWith(newButton);
+            return true;
+          }
+
           const dProto = {
             isClickableChatRow111: function () {
               return (
@@ -12239,6 +12293,10 @@
               if (!cProto || !cProto.attached) {
                 console1.warn(`proto.attached for ${tag} is unavailable.`);
                 return;
+              }
+
+              if (USE_LIGHTWEIGHT_MENU_BUTTON && tag === 'yt-live-chat-text-message-renderer' && !useLightweightMenuButton(cProto._template)) {
+                console.warn('[yt-chat] USE_LIGHTWEIGHT_MENU_BUTTON is not applied. The template of the text message is changed.');
               }
 
               if (cProto && typeof cProto.updateMessage === 'function' && !cProto.updateMessage373 && cProto.updateMessage.length === 0 && fnIntegrity(cProto.updateMessage)) {
