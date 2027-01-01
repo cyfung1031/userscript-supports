@@ -30,7 +30,7 @@ SOFTWARE.
 // @name:zh-TW          Disable YouTube Music AutoPause
 // @name:zh-CN          Disable YouTube Music AutoPause
 // @namespace           http://tampermonkey.net/
-// @version             2027.01.01.002
+// @version             2027.01.01.003
 // @license             MIT License
 // @description         "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
 // @description:en      "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
@@ -68,6 +68,7 @@ SOFTWARE.
   const maxTimerDelayMs = 0x7fffffff;
   let timerFixLogged = false;
   let timerSignatureWarned = false;
+  let propertySignatureWarned = false;
   let earlyFixLogged = false;
   let storeSignatureWarned = false;
   const storeSubscriptions = new WeakMap();
@@ -133,16 +134,40 @@ SOFTWARE.
     });
   }
 
+  function warnPropertySignature() {
+    if (!propertySignatureWarned) {
+      propertySignatureWarned = true;
+      console.warn('[Disable YouTube Music AutoPause] Unexpected timer property; skipping field');
+    }
+  }
+
+  function canHookProperty(data, key) {
+    const descriptor = Object.getOwnPropertyDescriptor(data, key);
+    if (descriptor ? descriptor.configurable && descriptor.writable && 'value' in descriptor :
+      !(key in data) && Object.isExtensible(data)) return true;
+    warnPropertySignature();
+    return false;
+  }
+
+  function hookField(callback) {
+    try {
+      callback();
+    } catch (e) {
+      warnPropertySignature();
+    }
+  }
+
   function hookYouThereData(youThereData) {
-    if (!youThereData || youThereDataHashMapPauseDelay.has(youThereData)) return;
-    const retPauseDelay = youThereData.playbackPauseDelayMs;
-    const retPromptDelay = youThereData.promptDelaySec;
-    const retLactThreshold = youThereData.lactThresholdMs;
+    if (!youThereData || typeof youThereData !== 'object') return;
     const tenPU = Math.floor(Number.MAX_SAFE_INTEGER * 0.1);
     const mPU = Math.floor(tenPU / 1000);
 
-    if ('playbackPauseDelayMs' in youThereData && (fixTimerOverflow ? validTimer(retPauseDelay, 4 * tenPU) : retPauseDelay >= 0 && retPauseDelay < 4 * tenPU)) {
-      youThereDataHashMapPauseDelay.set(youThereData, retPauseDelay);
+    hookField(() => {
+      if (!('playbackPauseDelayMs' in youThereData) || youThereDataHashMapPauseDelay.has(youThereData) ||
+        !canHookProperty(youThereData, 'playbackPauseDelayMs')) return;
+      const retPauseDelay = youThereData.playbackPauseDelayMs;
+      if (!(fixTimerOverflow ? validTimer(retPauseDelay, 4 * tenPU) :
+        (typeof retPauseDelay === 'number' || typeof retPauseDelay === 'string') && retPauseDelay >= 0 && retPauseDelay < 4 * tenPU)) return;
       const retType = typeof retPauseDelay === 'string' ? 2 : +(typeof retPauseDelay === 'number');
       if (retType >= 1) {
         defineProp1(youThereData, 'playbackPauseDelayMs', retType, fixTimerOverflow ? maxTimerDelayMs : 5 * tenPU, d => {
@@ -151,16 +176,27 @@ SOFTWARE.
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'playbackPauseDelayMs' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPauseDelay);
+        youThereDataHashMapPauseDelay.set(youThereData, retPauseDelay);
         if (fixTimerOverflow) logTimerFix();
       }
-      if (typeof ((youThereData.showPausedActions || 0).length) === 'number' && !youThereData.tvTyh) {
+    });
+
+    hookField(() => {
+      if (!youThereDataHashMapPauseDelay.has(youThereData) || !('showPausedActions' in youThereData) ||
+        !canHookProperty(youThereData, 'tvTyh') || youThereData.tvTyh ||
+        !canHookProperty(youThereData, 'showPausedActions')) return;
+      if (typeof ((youThereData.showPausedActions || 0).length) === 'number') {
         youThereData.tvTyh = [];
         defineProp2(youThereData, 'showPausedActions', 'tvTyh');
       }
-    }
+    });
 
-    if ('promptDelaySec' in youThereData && (fixTimerOverflow ? validTimer(retPromptDelay, 4 * mPU) : retPromptDelay >= 0 && retPromptDelay < 4 * mPU)) {
-      youThereDataHashMapPromptDelay.set(youThereData, retPromptDelay);
+    hookField(() => {
+      if (!('promptDelaySec' in youThereData) || youThereDataHashMapPromptDelay.has(youThereData) ||
+        !canHookProperty(youThereData, 'promptDelaySec')) return;
+      const retPromptDelay = youThereData.promptDelaySec;
+      if (!(fixTimerOverflow ? validTimer(retPromptDelay, 4 * mPU) :
+        (typeof retPromptDelay === 'number' || typeof retPromptDelay === 'string') && retPromptDelay >= 0 && retPromptDelay < 4 * mPU)) return;
       const retType = typeof retPromptDelay === 'string' ? 2 : +(typeof retPromptDelay === 'number');
       // lact -> promptDelaySec -> showDialog -> playbackPauseDelayMs -> pause
       if (retType >= 1) {
@@ -170,13 +206,17 @@ SOFTWARE.
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'promptDelaySec' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPromptDelay);
+        youThereDataHashMapPromptDelay.set(youThereData, retPromptDelay);
         if (fixTimerOverflow) logTimerFix();
-
       }
-    }
+    });
 
-    if ('lactThresholdMs' in youThereData && retLactThreshold >= 0 && retLactThreshold < 4 * tenPU) {
-      youThereDataHashMapLactThreshold.set(youThereData, retLactThreshold);
+    hookField(() => {
+      if (!('lactThresholdMs' in youThereData) || youThereDataHashMapLactThreshold.has(youThereData) ||
+        !canHookProperty(youThereData, 'lactThresholdMs')) return;
+      const retLactThreshold = youThereData.lactThresholdMs;
+      if ((typeof retLactThreshold !== 'number' && typeof retLactThreshold !== 'string') ||
+        !(retLactThreshold >= 0 && retLactThreshold < 4 * tenPU)) return;
       const retType = typeof retLactThreshold === 'string' ? 2 : +(typeof retLactThreshold === 'number');
       // lact -> promptDelaySec -> showDialog -> playbackPauseDelayMs -> pause
       if (retType >= 1) {
@@ -186,9 +226,9 @@ SOFTWARE.
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'lactThresholdMs' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapLactThreshold);
+        youThereDataHashMapLactThreshold.set(youThereData, retLactThreshold);
       }
-    }
-
+    });
   }
 
   // Music build Axq68AtvRb0 (2027-01-01): jN=function(a){return a.player.playerResponse}
@@ -213,17 +253,19 @@ SOFTWARE.
         const response = state.player.playerResponse;
         if (response === previous) return;
         previous = response;
-        const message = response && Array.isArray(response.messages) && response.messages.find(item => item && item.youThereRenderer);
-        if (!message) return;
-        const data = message.youThereRenderer.configData && message.youThereRenderer.configData.youThereData;
-        if (!data || typeof data !== 'object') {
-          warnStoreSignature();
-          return;
-        }
-        hookYouThereData(data);
-        if (!earlyFixLogged) {
-          earlyFixLogged = true;
-          console.log('[Disable YouTube Music AutoPause] fixEarlyRenderer fix applied');
+        if (!response || !Array.isArray(response.messages)) return;
+        for (const message of response.messages) {
+          if (!message || !message.youThereRenderer) continue;
+          const data = getYouThereData(message);
+          if (!data) {
+            warnStoreSignature();
+            continue;
+          }
+          hookYouThereData(data);
+          if (!earlyFixLogged) {
+            earlyFixLogged = true;
+            console.log('[Disable YouTube Music AutoPause] fixEarlyRenderer fix applied');
+          }
         }
       } catch (e) {
         warnStoreSignature();
@@ -299,6 +341,16 @@ SOFTWARE.
   let detectionOfYouThereRenderer = false;
   let detectionOfYouThereData = false;
 
+  function getYouThereData(message) {
+    try {
+      const data = message && message.youThereRenderer && message.youThereRenderer.configData &&
+        message.youThereRenderer.configData.youThereData;
+      return data && typeof data === 'object' ? data : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function messageHook() {
 
     const listOfMessages = new Set();
@@ -329,20 +381,15 @@ SOFTWARE.
 
     const youThereDataSet = new Set();
     for (const messages of listOfMessages) {
-      if (messages && messages.length > 0) {
+      if (Array.isArray(messages)) {
         for (const message of messages) {
-          if (message.youThereRenderer) {
+          if (message && message.youThereRenderer) {
             if (!detectionOfYouThereRenderer) {
               detectionOfYouThereRenderer = true;
               console.log('Detected message.youThereRenderer');
             }
-            let youThereData = null;
-            try {
-              youThereData = message.youThereRenderer.configData.youThereData;
-            } catch (e) { }
+            const youThereData = getYouThereData(message);
             if (youThereData) youThereDataSet.add(youThereData);
-            youThereData = null;
-            break;
           }
         }
       }
@@ -432,7 +479,7 @@ SOFTWARE.
   function canplayHandler(evt) {
     if (evt.target.nodeName != 'VIDEO') return;
     if (!evt.target.closest('#player')) return;
-    canplayHandlerAsync();
+    canplayHandlerAsync().catch(console.warn);
   }
 
   document.addEventListener('canplay', canplayHandler, true);

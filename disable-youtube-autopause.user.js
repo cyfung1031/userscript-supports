@@ -30,7 +30,7 @@ SOFTWARE.
 // @name:zh-TW          Disable YouTube AutoPause
 // @name:zh-CN          Disable YouTube AutoPause
 // @namespace           http://tampermonkey.net/
-// @version             2027.01.01.001
+// @version             2027.01.01.002
 // @license             MIT License
 // @description         "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
 // @description:en      "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
@@ -68,6 +68,7 @@ SOFTWARE.
   const maxTimerDelayMs = 0x7fffffff;
   let timerFixLogged = false;
   let timerSignatureWarned = false;
+  let propertySignatureWarned = false;
   let earlyFixLogged = false;
   let earlySignatureWarned = false;
   let noDelayLogUntil = 0;
@@ -130,17 +131,43 @@ SOFTWARE.
     });
   }
 
+  function warnPropertySignature() {
+    if (!propertySignatureWarned) {
+      propertySignatureWarned = true;
+      console.warn('[Disable YouTube AutoPause] Unexpected timer property; skipping field');
+    }
+  }
+
+  function canHookProperty(data, key) {
+    const descriptor = Object.getOwnPropertyDescriptor(data, key);
+    if (descriptor ? !descriptor.configurable || !('value' in descriptor) || !descriptor.writable :
+      key in data || !Object.isExtensible(data)) {
+      warnPropertySignature();
+      return false;
+    }
+    return true;
+  }
+
+  function hookField(callback) {
+    try {
+      callback();
+    } catch (e) {
+      warnPropertySignature();
+    }
+  }
+
   function hookYouThereData(youThereData) {
-    if (!youThereData || youThereDataHashMapPauseDelay.has(youThereData)) return;
+    if (!youThereData || typeof youThereData !== 'object') return;
     let applied = false;
-    const retPauseDelay = youThereData.playbackPauseDelayMs;
-    const retPromptDelay = youThereData.promptDelaySec;
-    const retLactThreshold = youThereData.lactThresholdMs;
     const tenPU = Math.floor(Number.MAX_SAFE_INTEGER * 0.1);
     const mPU = Math.floor(tenPU / 1000);
 
-    if ('playbackPauseDelayMs' in youThereData && (fixTimerOverflow ? validTimer(retPauseDelay, 4 * tenPU) : retPauseDelay >= 0 && retPauseDelay < 4 * tenPU)) {
-      youThereDataHashMapPauseDelay.set(youThereData, retPauseDelay);
+    hookField(() => {
+      if (!('playbackPauseDelayMs' in youThereData) || youThereDataHashMapPauseDelay.has(youThereData) ||
+        !canHookProperty(youThereData, 'playbackPauseDelayMs')) return;
+      const retPauseDelay = youThereData.playbackPauseDelayMs;
+      if (!(fixTimerOverflow ? validTimer(retPauseDelay, 4 * tenPU) :
+        (typeof retPauseDelay === 'number' || typeof retPauseDelay === 'string') && retPauseDelay >= 0 && retPauseDelay < 4 * tenPU)) return;
       const retType = typeof retPauseDelay === 'string' ? 2 : +(typeof retPauseDelay === 'number');
       if (retType >= 1) {
         defineProp1(youThereData, 'playbackPauseDelayMs', retType, fixTimerOverflow ? maxTimerDelayMs : 5 * tenPU, d => {
@@ -149,17 +176,29 @@ SOFTWARE.
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'playbackPauseDelayMs' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPauseDelay);
+        youThereDataHashMapPauseDelay.set(youThereData, retPauseDelay);
         applied = true;
         if (fixTimerOverflow) logTimerFix();
       }
-      if (typeof ((youThereData.showPausedActions || 0).length) === 'number' && !youThereData.tvTyh) {
+    });
+
+    hookField(() => {
+      if (!youThereDataHashMapPauseDelay.has(youThereData) || !('showPausedActions' in youThereData) ||
+        !canHookProperty(youThereData, 'tvTyh') || youThereData.tvTyh ||
+        !canHookProperty(youThereData, 'showPausedActions')) return;
+      if (typeof ((youThereData.showPausedActions || 0).length) === 'number') {
         youThereData.tvTyh = [];
         defineProp2(youThereData, 'showPausedActions', 'tvTyh');
+        applied = true;
       }
-    }
+    });
 
-    if ('promptDelaySec' in youThereData && (fixTimerOverflow ? validTimer(retPromptDelay, 4 * mPU) : retPromptDelay >= 0 && retPromptDelay < 4 * mPU)) {
-      youThereDataHashMapPromptDelay.set(youThereData, retPromptDelay);
+    hookField(() => {
+      if (!('promptDelaySec' in youThereData) || youThereDataHashMapPromptDelay.has(youThereData) ||
+        !canHookProperty(youThereData, 'promptDelaySec')) return;
+      const retPromptDelay = youThereData.promptDelaySec;
+      if (!(fixTimerOverflow ? validTimer(retPromptDelay, 4 * mPU) :
+        (typeof retPromptDelay === 'number' || typeof retPromptDelay === 'string') && retPromptDelay >= 0 && retPromptDelay < 4 * mPU)) return;
       const retType = typeof retPromptDelay === 'string' ? 2 : +(typeof retPromptDelay === 'number');
       // lact -> promptDelaySec -> showDialog -> playbackPauseDelayMs -> pause
       if (retType >= 1) {
@@ -169,14 +208,18 @@ SOFTWARE.
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'promptDelaySec' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPromptDelay);
+        youThereDataHashMapPromptDelay.set(youThereData, retPromptDelay);
         applied = true;
         if (fixTimerOverflow) logTimerFix();
-
       }
-    }
+    });
 
-    if ('lactThresholdMs' in youThereData && retLactThreshold >= 0 && retLactThreshold < 4 * tenPU) {
-      youThereDataHashMapLactThreshold.set(youThereData, retLactThreshold);
+    hookField(() => {
+      if (!('lactThresholdMs' in youThereData) || youThereDataHashMapLactThreshold.has(youThereData) ||
+        !canHookProperty(youThereData, 'lactThresholdMs')) return;
+      const retLactThreshold = youThereData.lactThresholdMs;
+      if ((typeof retLactThreshold !== 'number' && typeof retLactThreshold !== 'string') ||
+        !(retLactThreshold >= 0 && retLactThreshold < 4 * tenPU)) return;
       const retType = typeof retLactThreshold === 'string' ? 2 : +(typeof retLactThreshold === 'number');
       // lact -> promptDelaySec -> showDialog -> playbackPauseDelayMs -> pause
       if (retType >= 1) {
@@ -186,10 +229,10 @@ SOFTWARE.
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'lactThresholdMs' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapLactThreshold);
+        youThereDataHashMapLactThreshold.set(youThereData, retLactThreshold);
         applied = true;
       }
-    }
-
+    });
     return applied;
   }
 
@@ -262,9 +305,9 @@ SOFTWARE.
 
     const youThereDataSet = new Set();
     for (const messages of listOfMessages) {
-      if (messages && messages.length > 0) {
+      if (Array.isArray(messages)) {
         for (const message of messages) {
-          if (message.youThereRenderer) {
+          if (message && message.youThereRenderer) {
             if (!detectionOfYouThereRenderer) {
               detectionOfYouThereRenderer = true;
               console.log('Detected message.youThereRenderer');
@@ -273,7 +316,8 @@ SOFTWARE.
             try {
               youThereData = message.youThereRenderer.configData.youThereData;
             } catch (e) { }
-            if (youThereData) youThereDataSet.add(youThereData);
+            if (!youThereData || typeof youThereData !== 'object') continue;
+            youThereDataSet.add(youThereData);
             youThereData = null;
             break;
           }
