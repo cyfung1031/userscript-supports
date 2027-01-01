@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Music: Audio Only
-// @version             0.2.6
+// @version             0.2.7
 // @description         No Video Streaming
 // @description:en      No Video Streaming
 // @description:ja      No Video Streaming
@@ -112,6 +112,15 @@
     const pageInjectionCode = function () {
 
         const A_D_B_Y_PASS = true;
+        // Music build yt_music_web.en_US.Axq68AtvRb0.es5.O, checked 2026-12-31.
+        const FIX_PREPARE_KEY = true;
+        const FIX_MUSIC_TOGGLE_GUARD = true;
+        const appliedFixes = new Set();
+        const reportFix = name => {
+            if (appliedFixes.has(name)) return;
+            appliedFixes.add(name);
+            console.log(`[yt-music-audio-only] ${name} fix applied`);
+        };
 
         if (typeof AbortSignal === 'undefined') throw new DOMException("Please update your browser.", "NotSupportedError");
 
@@ -594,7 +603,12 @@
 
                         }
                     }
-                    cnt.onSongAvToggleTap();
+                    if (!FIX_MUSIC_TOGGLE_GUARD ||
+                        (typeof cnt.onSongAvToggleTap === 'function' && cnt.onSongAvToggleTap.length === 0)) {
+                        cnt.onSongAvToggleTap();
+                    } else {
+                        reportFix('FIX_MUSIC_TOGGLE_GUARD');
+                    }
                     // cnt.playbackMode = 'ATV_PREFERRED';
 
                 }
@@ -795,6 +809,7 @@
         function prepare() {
             if (prepared) return;
             prepared = true;
+            let playerKey = null;
 
             if (typeof _yt_player !== 'undefined' && _yt_player && typeof _yt_player === 'object') {
 
@@ -809,7 +824,8 @@
                         && typeof p.clear === 'undefined'
                     ) {
 
-                        key = k;
+                        if (FIX_PREPARE_KEY) playerKey = k;
+                        else key = k;
 
                     }
 
@@ -817,10 +833,12 @@
 
             }
 
-            if (key) {
+            if (FIX_PREPARE_KEY) reportFix('FIX_PREPARE_KEY');
+            if (FIX_PREPARE_KEY ? playerKey : key) {
 
-                const ClassX = _yt_player[key];
-                _yt_player[key] = class extends ClassX {
+                const selectedKey = FIX_PREPARE_KEY ? playerKey : key;
+                const ClassX = _yt_player[selectedKey];
+                _yt_player[selectedKey] = class extends ClassX {
                     constructor(...args) {
 
                         if (typeof args[0] === 'string' && args[0].startsWith('http://')) args[0] = '';
@@ -828,8 +846,8 @@
 
                     }
                 }
-                _yt_player[key].luX1Y = 1;
-                prototypeInherit(_yt_player[key].prototype, ClassX.prototype);
+                _yt_player[selectedKey].luX1Y = 1;
+                prototypeInherit(_yt_player[selectedKey].prototype, ClassX.prototype);
             }
 
         }
