@@ -30,7 +30,7 @@ SOFTWARE.
 // @name:zh-TW          Disable YouTube Music AutoPause
 // @name:zh-CN          Disable YouTube Music AutoPause
 // @namespace           http://tampermonkey.net/
-// @version             2025.07.07.002
+// @version             2027.01.01.001
 // @license             MIT License
 // @description         "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
 // @description:en      "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
@@ -61,6 +61,12 @@ SOFTWARE.
   const youThereDataHashMapPromptDelay = new WeakMap();
   const youThereDataHashMapLactThreshold = new WeakMap();
   const websiteName = 'YouTube Music';
+  // Music build Axq68AtvRb0 (2027-01-01)
+  // ug=function(a,b){typeof a==="function"&&(a=dg(a));return window.setTimeout(a,b)}
+  const fixTimerOverflow = true;
+  const maxTimerDelayMs = 0x7fffffff;
+  let timerFixLogged = false;
+  let timerSignatureWarned = false;
   let noDelayLogUntil = 0;
 
   const insp = o => o ? (o.polymerController || o.inst || o || 0) : (o || 0);
@@ -70,6 +76,22 @@ SOFTWARE.
     if (Date.now() < noDelayLogUntil) return;
     noDelayLogUntil = Date.now() + 280; // avoid duplicated delay log in the same time ticker
     console.log(...args);
+  }
+
+  function validTimer(value, limit) {
+    const valid = (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && value >= 0 && value < limit;
+    if (!valid && !timerSignatureWarned) {
+      timerSignatureWarned = true;
+      console.warn('[Disable YouTube Music AutoPause] Unexpected timer signature; skipping field');
+    }
+    return valid;
+  }
+
+  function logTimerFix() {
+    if (!timerFixLogged) {
+      timerFixLogged = true;
+      console.log('[Disable YouTube Music AutoPause] fixTimerOverflow fix applied');
+    }
   }
 
   function defineProp1(youThereData, key, retType, constVal, fGet, fSet, hashMap) {
@@ -114,16 +136,17 @@ SOFTWARE.
     const tenPU = Math.floor(Number.MAX_SAFE_INTEGER * 0.1);
     const mPU = Math.floor(tenPU / 1000);
 
-    if ('playbackPauseDelayMs' in youThereData && retPauseDelay >= 0 && retPauseDelay < 4 * tenPU) {
+    if ('playbackPauseDelayMs' in youThereData && (fixTimerOverflow ? validTimer(retPauseDelay, 4 * tenPU) : retPauseDelay >= 0 && retPauseDelay < 4 * tenPU)) {
       youThereDataHashMapPauseDelay.set(youThereData, retPauseDelay);
       const retType = typeof retPauseDelay === 'string' ? 2 : +(typeof retPauseDelay === 'number');
       if (retType >= 1) {
-        defineProp1(youThereData, 'playbackPauseDelayMs', retType, 5 * tenPU, d => {
+        defineProp1(youThereData, 'playbackPauseDelayMs', retType, fixTimerOverflow ? maxTimerDelayMs : 5 * tenPU, d => {
           delayLog(`${websiteName} is trying to pause video...`, d.toLocaleTimeString());
         }, args => {
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'playbackPauseDelayMs' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPauseDelay);
+        if (fixTimerOverflow) logTimerFix();
       }
       if (typeof ((youThereData.showPausedActions || 0).length) === 'number' && !youThereData.tvTyh) {
         youThereData.tvTyh = [];
@@ -131,17 +154,18 @@ SOFTWARE.
       }
     }
 
-    if ('promptDelaySec' in youThereData && retPromptDelay >= 0 && retPromptDelay < 4 * mPU) {
+    if ('promptDelaySec' in youThereData && (fixTimerOverflow ? validTimer(retPromptDelay, 4 * mPU) : retPromptDelay >= 0 && retPromptDelay < 4 * mPU)) {
       youThereDataHashMapPromptDelay.set(youThereData, retPromptDelay);
       const retType = typeof retPromptDelay === 'string' ? 2 : +(typeof retPromptDelay === 'number');
       // lact -> promptDelaySec -> showDialog -> playbackPauseDelayMs -> pause
       if (retType >= 1) {
-        defineProp1(youThereData, 'promptDelaySec', retType, 5 * mPU, d => {
+        defineProp1(youThereData, 'promptDelaySec', retType, fixTimerOverflow ? Math.floor(maxTimerDelayMs / 1000) : 5 * mPU, d => {
           delayLog(`${websiteName} is trying to pause video...`, d.toLocaleTimeString());
         }, args => {
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'promptDelaySec' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPromptDelay);
+        if (fixTimerOverflow) logTimerFix();
 
       }
     }
