@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name                YouTube Music: Audio Only
-// @version             0.2.7
+// @version             0.2.8
 // @description         No Video Streaming
 // @description:en      No Video Streaming
 // @description:ja      No Video Streaming
@@ -115,12 +115,110 @@
         // Music build yt_music_web.en_US.Axq68AtvRb0.es5.O, checked 2026-12-31.
         const FIX_PREPARE_KEY = true;
         const FIX_MUSIC_TOGGLE_GUARD = true;
+        const FIX_AUTO_NEXT_SPINNER = false;
         const appliedFixes = new Set();
         const reportFix = name => {
             if (appliedFixes.has(name)) return;
             appliedFixes.add(name);
             console.log(`[yt-music-audio-only] ${name} fix applied`);
         };
+
+        function installAutoNextSpinnerGuard() {
+            if (!FIX_AUTO_NEXT_SPINNER) return;
+            if (!document.documentElement) {
+                document.addEventListener('DOMContentLoaded', installAutoNextSpinnerGuard, { once: true });
+                return;
+            }
+            if (typeof CSS === 'undefined' ||
+                typeof CSS.supports !== 'function' || !CSS.supports('selector(:has(*))')) return;
+            const root = document.documentElement;
+            const className = 'yt-music-auto-next-pending';
+            const style = document.createElement('style');
+            style.textContent = `
+                html.${className} ytmusic-player-queue-item ytmusic-play-button-renderer .loading-indicator {
+                    display: none !important;
+                }
+                html.${className} ytmusic-player-bar:has(.spinner-container:not([hidden])) .spinner-container {
+                    display: none !important;
+                }
+                html.${className} ytmusic-player-bar:has(.spinner-container:not([hidden])) #play-pause-button[hidden] {
+                    display: inline-block !important;
+                }
+            `;
+            root.appendChild(style);
+            let timer = 0;
+            let lastIntent = -Infinity;
+            let activeMedia = null;
+            let activePlayer = null;
+            const clear = () => {
+                if (!timer && !activeMedia && !activePlayer) return;
+                if (timer) clearTimeout(timer);
+                timer = 0;
+                activeMedia = null;
+                if (activePlayer) {
+                    try { activePlayer.removeEventListener('onError', clear); } catch (e) { }
+                    activePlayer = null;
+                }
+                root.classList.remove(className);
+            };
+            const expire = delay => {
+                if (timer) clearTimeout(timer);
+                timer = setTimeout(clear, delay);
+            };
+            const mainMedia = event => event.isTrusted &&
+                event.target === document.querySelector('#movie_player video.html5-main-video') ? event.target : null;
+            const intent = event => {
+                lastIntent = performance.now();
+                const playButton = event.target?.closest?.('ytmusic-player-bar #play-pause-button');
+                if (activeMedia && playButton && (event.type === 'pointerdown' ||
+                    (event.type === 'keydown' && (event.key === 'Enter' || event.key === ' ')))) return;
+                clear();
+            };
+            document.addEventListener('pointerdown', intent, true);
+            document.addEventListener('keydown', intent, true);
+            document.addEventListener('click', intent, true);
+            document.addEventListener('pointercancel', intent, true);
+            document.addEventListener('timeupdate', event => {
+                const media = mainMedia(event);
+                if (!media || media.paused || media.seeking || media.readyState < 3 ||
+                    !Number.isFinite(media.duration) || performance.now() - lastIntent < 3000) return;
+                const remaining = media.duration - media.currentTime;
+                if (remaining < 0 || remaining > 2.5) return;
+                const player = media.closest('#movie_player');
+                if (player !== activePlayer) {
+                    if (activePlayer) {
+                        try { activePlayer.removeEventListener('onError', clear); } catch (e) { }
+                        activePlayer = null;
+                    }
+                    if (player && typeof player.getPlayerState === 'function' &&
+                        typeof player.addEventListener === 'function' && typeof player.removeEventListener === 'function') {
+                        try {
+                            player.addEventListener('onError', clear);
+                            activePlayer = player;
+                        } catch (e) { }
+                    }
+                }
+                activeMedia = media;
+                root.classList.add(className);
+                expire(remaining * 1000 + 1800);
+                reportFix('FIX_AUTO_NEXT_SPINNER');
+            }, true);
+            document.addEventListener('ended', event => {
+                if (mainMedia(event) === activeMedia && activeMedia) expire(1800);
+            }, true);
+            document.addEventListener('playing', event => {
+                if (mainMedia(event) && activeMedia) expire(80);
+            }, true);
+            for (const type of ['waiting', 'stalled', 'error', 'seeking', 'pause']) {
+                document.addEventListener(type, event => {
+                    const media = mainMedia(event);
+                    if (!media || (type === 'pause' && media.ended)) return;
+                    if (type === 'seeking') lastIntent = performance.now();
+                    clear();
+                }, true);
+            }
+        }
+        installAutoNextSpinnerGuard();
 
         if (typeof AbortSignal === 'undefined') throw new DOMException("Please update your browser.", "NotSupportedError");
 
