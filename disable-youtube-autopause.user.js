@@ -30,7 +30,7 @@ SOFTWARE.
 // @name:zh-TW          Disable YouTube AutoPause
 // @name:zh-CN          Disable YouTube AutoPause
 // @namespace           http://tampermonkey.net/
-// @version             2025.07.08.001
+// @version             2027.01.01.001
 // @license             MIT License
 // @description         "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
 // @description:en      "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
@@ -61,6 +61,15 @@ SOFTWARE.
   const youThereDataHashMapPromptDelay = new WeakMap();
   const youThereDataHashMapLactThreshold = new WeakMap();
   const websiteName = 'YouTube';
+  // Desktop build 7y4BxdKEazE (2027-01-01): N.youThereData_=g.configData.youThereData
+  // Scheduler fallback: return window.setTimeout(N,g)
+  const fixTimerOverflow = true;
+  const fixEarlyRenderer = true;
+  const maxTimerDelayMs = 0x7fffffff;
+  let timerFixLogged = false;
+  let timerSignatureWarned = false;
+  let earlyFixLogged = false;
+  let earlySignatureWarned = false;
   let noDelayLogUntil = 0;
 
   const insp = o => o ? (o.polymerController || o.inst || o || 0) : (o || 0);
@@ -70,6 +79,22 @@ SOFTWARE.
     if (Date.now() < noDelayLogUntil) return;
     noDelayLogUntil = Date.now() + 280; // avoid duplicated delay log in the same time ticker
     console.log(...args);
+  }
+
+  function validTimer(value, limit) {
+    const valid = (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && value >= 0 && value < limit;
+    if (!valid && !timerSignatureWarned) {
+      timerSignatureWarned = true;
+      console.warn('[Disable YouTube AutoPause] Unexpected timer signature; skipping field');
+    }
+    return valid;
+  }
+
+  function logTimerFix() {
+    if (!timerFixLogged) {
+      timerFixLogged = true;
+      console.log('[Disable YouTube AutoPause] fixTimerOverflow fix applied');
+    }
   }
 
   function defineProp1(youThereData, key, retType, constVal, fGet, fSet, hashMap) {
@@ -107,22 +132,25 @@ SOFTWARE.
 
   function hookYouThereData(youThereData) {
     if (!youThereData || youThereDataHashMapPauseDelay.has(youThereData)) return;
+    let applied = false;
     const retPauseDelay = youThereData.playbackPauseDelayMs;
     const retPromptDelay = youThereData.promptDelaySec;
     const retLactThreshold = youThereData.lactThresholdMs;
     const tenPU = Math.floor(Number.MAX_SAFE_INTEGER * 0.1);
     const mPU = Math.floor(tenPU / 1000);
 
-    if ('playbackPauseDelayMs' in youThereData && retPauseDelay >= 0 && retPauseDelay < 4 * tenPU) {
+    if ('playbackPauseDelayMs' in youThereData && (fixTimerOverflow ? validTimer(retPauseDelay, 4 * tenPU) : retPauseDelay >= 0 && retPauseDelay < 4 * tenPU)) {
       youThereDataHashMapPauseDelay.set(youThereData, retPauseDelay);
       const retType = typeof retPauseDelay === 'string' ? 2 : +(typeof retPauseDelay === 'number');
       if (retType >= 1) {
-        defineProp1(youThereData, 'playbackPauseDelayMs', retType, 5 * tenPU, d => {
+        defineProp1(youThereData, 'playbackPauseDelayMs', retType, fixTimerOverflow ? maxTimerDelayMs : 5 * tenPU, d => {
           delayLog(`${websiteName} is trying to pause video...`, d.toLocaleTimeString());
         }, args => {
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'playbackPauseDelayMs' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPauseDelay);
+        applied = true;
+        if (fixTimerOverflow) logTimerFix();
       }
       if (typeof ((youThereData.showPausedActions || 0).length) === 'number' && !youThereData.tvTyh) {
         youThereData.tvTyh = [];
@@ -130,17 +158,19 @@ SOFTWARE.
       }
     }
 
-    if ('promptDelaySec' in youThereData && retPromptDelay >= 0 && retPromptDelay < 4 * mPU) {
+    if ('promptDelaySec' in youThereData && (fixTimerOverflow ? validTimer(retPromptDelay, 4 * mPU) : retPromptDelay >= 0 && retPromptDelay < 4 * mPU)) {
       youThereDataHashMapPromptDelay.set(youThereData, retPromptDelay);
       const retType = typeof retPromptDelay === 'string' ? 2 : +(typeof retPromptDelay === 'number');
       // lact -> promptDelaySec -> showDialog -> playbackPauseDelayMs -> pause
       if (retType >= 1) {
-        defineProp1(youThereData, 'promptDelaySec', retType, 5 * mPU, d => {
+        defineProp1(youThereData, 'promptDelaySec', retType, fixTimerOverflow ? Math.floor(maxTimerDelayMs / 1000) : 5 * mPU, d => {
           delayLog(`${websiteName} is trying to pause video...`, d.toLocaleTimeString());
         }, args => {
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'promptDelaySec' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapPromptDelay);
+        applied = true;
+        if (fixTimerOverflow) logTimerFix();
 
       }
     }
@@ -156,9 +186,46 @@ SOFTWARE.
           const [oldValue, newValue, d] = args;
           console.log(`${websiteName} is trying to change value 'lactThresholdMs' from ${oldValue} to ${newValue} ...`, d.toLocaleTimeString());
         }, youThereDataHashMapLactThreshold);
+        applied = true;
       }
     }
 
+    return applied;
+  }
+
+  function warnEarlySignature() {
+    if (!earlySignatureWarned) {
+      earlySignatureWarned = true;
+      console.warn('[Disable YouTube AutoPause] Unexpected youThere renderer signature; using existing hooks');
+    }
+  }
+
+  function hookEarlyMessages(messages) {
+    try {
+      if (!Array.isArray(messages)) return;
+      for (const message of messages) {
+        const renderer = message && message.youThereRenderer;
+        const data = renderer && renderer.configData && renderer.configData.youThereData;
+        if (!renderer) continue;
+        if (!data || typeof data !== 'object') { warnEarlySignature(); continue; }
+        if (hookYouThereData(data) && !earlyFixLogged) {
+          earlyFixLogged = true;
+          console.log('[Disable YouTube AutoPause] fixEarlyRenderer fix applied');
+        }
+      }
+    } catch (e) {
+      warnEarlySignature();
+    }
+  }
+
+  function onPageDataFetched(evt) {
+    try {
+      const pageData = evt.detail && evt.detail.pageData;
+      const response = pageData && pageData.playerResponse;
+      if (response) hookEarlyMessages(response.messages);
+    } catch (e) {
+      warnEarlySignature();
+    }
   }
 
   let detectionOfYouThereRenderer = false;
@@ -250,6 +317,7 @@ SOFTWARE.
           ytdFlexyCnt.youthereDataChanged_ = (function (f) {
             return function () {
               console.log('youthereDataChanged_()');
+              if (fixEarlyRenderer) hookEarlyMessages(arguments[0]);
               const ret = f.apply(this, arguments);
               onPageFinished();
               return ret;
@@ -264,5 +332,6 @@ SOFTWARE.
   document.addEventListener('yt-page-data-updated', onPageFinished, false);
   document.addEventListener('yt-navigate-finish', onPageFinished, false);
   document.addEventListener('spfdone', onPageFinished, false);
+  if (fixEarlyRenderer) window.addEventListener('yt-page-data-fetched', onPageDataFetched, true);
 
 })(Promise);
