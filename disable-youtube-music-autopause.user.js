@@ -30,7 +30,7 @@ SOFTWARE.
 // @name:zh-TW          Disable YouTube Music AutoPause
 // @name:zh-CN          Disable YouTube Music AutoPause
 // @namespace           http://tampermonkey.net/
-// @version             2027.01.01.001
+// @version             2027.01.01.002
 // @license             MIT License
 // @description         "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
 // @description:en      "Video paused. Continue watching?" and "Still watching? Video will pause soon" will not appear anymore.
@@ -64,9 +64,14 @@ SOFTWARE.
   // Music build Axq68AtvRb0 (2027-01-01)
   // ug=function(a,b){typeof a==="function"&&(a=dg(a));return window.setTimeout(a,b)}
   const fixTimerOverflow = true;
+  const fixEarlyRenderer = true;
   const maxTimerDelayMs = 0x7fffffff;
   let timerFixLogged = false;
   let timerSignatureWarned = false;
+  let earlyFixLogged = false;
+  let storeSignatureWarned = false;
+  const storeSubscriptions = new WeakMap();
+  let activeStoreRef = null;
   let noDelayLogUntil = 0;
 
   const insp = o => o ? (o.polymerController || o.inst || o || 0) : (o || 0);
@@ -186,6 +191,89 @@ SOFTWARE.
 
   }
 
+  // Music build Axq68AtvRb0 (2027-01-01): jN=function(a){return a.player.playerResponse}
+  function warnStoreSignature() {
+    if (!storeSignatureWarned) {
+      storeSignatureWarned = true;
+      console.warn('[Disable YouTube Music AutoPause] Unexpected player store signature; using existing hooks');
+    }
+  }
+
+  function subscribePlayerStore(store) {
+    let previous;
+    let enabled = true;
+    const update = () => {
+      if (!enabled) return;
+      try {
+        const state = store.getState();
+        if (!state || !state.player || !('playerResponse' in state.player)) {
+          warnStoreSignature();
+          return;
+        }
+        const response = state.player.playerResponse;
+        if (response === previous) return;
+        previous = response;
+        const message = response && Array.isArray(response.messages) && response.messages.find(item => item && item.youThereRenderer);
+        if (!message) return;
+        const data = message.youThereRenderer.configData && message.youThereRenderer.configData.youThereData;
+        if (!data || typeof data !== 'object') {
+          warnStoreSignature();
+          return;
+        }
+        hookYouThereData(data);
+        if (!earlyFixLogged) {
+          earlyFixLogged = true;
+          console.log('[Disable YouTube Music AutoPause] fixEarlyRenderer fix applied');
+        }
+      } catch (e) {
+        warnStoreSignature();
+      }
+    };
+    try {
+      const state = store.getState();
+      if (!state || !state.player || !('playerResponse' in state.player)) {
+        warnStoreSignature();
+        return false;
+      }
+      const unsubscribe = store.subscribe(update);
+      if (typeof unsubscribe !== 'function') {
+        enabled = false;
+        storeSubscriptions.set(store, null);
+        warnStoreSignature();
+        return false;
+      }
+      const oldStore = activeStoreRef && activeStoreRef.deref();
+      storeSubscriptions.set(store, () => { enabled = false; unsubscribe(); });
+      activeStoreRef = new WeakRef(store);
+      if (oldStore && storeSubscriptions.has(oldStore)) {
+        const stopOldStore = storeSubscriptions.get(oldStore);
+        storeSubscriptions.delete(oldStore);
+        try { stopOldStore(); } catch (e) { warnStoreSignature(); }
+      }
+      update();
+      return true;
+    } catch (e) {
+      enabled = false;
+      warnStoreSignature();
+      return false;
+    }
+  }
+
+  function watchPlayerStore() {
+    if (!fixEarlyRenderer) return false;
+    const player = document.querySelector('#player');
+    const app = document.querySelector('ytmusic-app');
+    const store = (player && insp(player).store) || (app && insp(app).store);
+    if (!store) return false;
+    if (typeof WeakRef !== 'function' || typeof store.getState !== 'function' || typeof store.subscribe !== 'function') {
+      warnStoreSignature();
+      return false;
+    }
+    if (activeStoreRef && activeStoreRef.deref() === store) return true;
+    if (storeSubscriptions.has(store)) return false;
+    return subscribePlayerStore(store);
+  }
+
   let symbol877 = Symbol();
 
   // e.performDataUpdate -> f.playerData = a.playerResponse;
@@ -277,6 +365,7 @@ SOFTWARE.
 
   function messagesRunner() {
 
+    watchPlayerStore();
     messageHook();
 
     /*
@@ -347,5 +436,12 @@ SOFTWARE.
   }
 
   document.addEventListener('canplay', canplayHandler, true);
+  if (fixEarlyRenderer) {
+    watchPlayerStore();
+    document.addEventListener('DOMContentLoaded', watchPlayerStore, {once: true});
+    if (window.customElements && !customElements.get('ytmusic-app')) {
+      customElements.whenDefined('ytmusic-app').then(watchPlayerStore).catch(warnStoreSignature);
+    }
+  }
 
 })(Promise);
