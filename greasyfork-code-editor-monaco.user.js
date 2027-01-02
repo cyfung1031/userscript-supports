@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name        GreasyFork Code: Monaco Editor
 // @namespace   Violentmonkey Scripts
-// @version     0.2.2
+// @version     0.2.3
 // @match       https://greasyfork.org/*
 // @match       https://sleazyfork.org/*
 // @grant       none

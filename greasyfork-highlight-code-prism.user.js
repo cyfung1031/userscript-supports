@@ -2,7 +2,7 @@
 // @name         GreasyFork Code: Syntax Highlight by PrismJS
 // @namespace    Violentmonkey Scripts
 // @grant        none
-// @version      0.5.2
+// @version      0.5.3
 // @author       CY Fung
 // @description  Enhance source code viewing on Greasy Fork and Sleazy Fork with PrismJS syntax highlighting, line numbers, improved readability, and automatic light/dark theme switching.
 // @run-at       document-start
